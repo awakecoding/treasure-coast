@@ -33,6 +33,10 @@ button:disabled { opacity: .43; cursor: default; }
 .steer button:active, .round-control:active { background: #d3a66d; color: #173c3d; }
 .engine-note { padding-bottom: 8px; color: #fff8df; text-shadow: 0 2px 6px #072e35; font-size: 10px; font-weight: bold; letter-spacing: .1em; }
 .actions { position: absolute; bottom: max(23px, env(safe-area-inset-bottom)); right: max(24px, env(safe-area-inset-right)); display: flex; align-items: center; gap: 9px; }
+#trim { display: grid; place-content: center; gap: 4px; width: 134px; min-height: 52px; padding: 5px; color: #fff9e9; border: 1px solid #fff9dc99; border-radius: 6px; background: #102f36db; }
+#trim span { font-size: 10px; font-variant-numeric: tabular-nums; }
+#trim strong { color: #f5dfaa; font-size: 12px; }
+#trim:active { background: #29575a; }
 .round-control { font-size: 13px; font-weight: 700; }
 .primary-control, .secondary-control { min-width: 86px; height: 52px; border-radius: 5px; font-weight: 700; font-size: 13px; }
 .primary-control { border: 1px solid #ffe6ad; background: #e9bd7a; color: #183c39; box-shadow: 0 3px 12px #153d3f55; }
@@ -85,6 +89,13 @@ button:disabled { opacity: .43; cursor: default; }
   .engine-note { display: none; }
   .panel { padding: 18px; }
   .panel h1 { font-size: 25px; }
+}
+@media (max-width: 680px) {
+  .actions { flex-direction: column; align-items: flex-end; }
+  .engine-note { display: none; }
+}
+@media (max-width: 395px) {
+  #app:not(.touch-ui) .steer { display: grid; grid-template-columns: repeat(2, 48px); }
 }
 @media (max-height: 450px) {
   .topbar { top: 10px; }

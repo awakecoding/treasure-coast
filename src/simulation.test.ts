@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bankHaul, cacheAt, dig, ISLANDS, newGame, replay, rescue, upgrade, VAULT } from './simulation';
-import { resolveSeaPosition, sailingStep, walkStep } from './sailing';
+import { resolveSeaPosition, sailPlan, sailingStep, walkStep } from './sailing';
 import { nearestShorePoint, shoreDistance, shorePoint, shoreRadius, terrainHeight } from './shoreline';
 import { waveHeight } from './waves';
 
@@ -83,18 +83,46 @@ describe('expedition rules', () => {
     expect(landed.mode).toBe('land');
     expect(landed.hull).toBe(81);
   });
+  it('rewards matching trim and sailing across the wind', () => {
+    const start = newGame();
+    const { windFrom } = sailPlan(start.position, 0, 0, 'Auto');
+    const reach = { ...start, heading: windFrom + Math.PI / 2 };
+    const auto = sailingStep(reach, .5, 0, 1);
+    const matched = sailingStep(reach, .5, 0, 1, 0, 'Reach');
+    const tight = sailingStep(reach, .5, 0, 1, 0, 'Close');
+    expect(matched.speed).toBeGreaterThan(auto.speed);
+    expect(auto.speed).toBeGreaterThan(tight.speed);
+    expect(tight.trim).toBeLessThan(auto.trim);
+    const headwind = sailingStep({ ...start, heading: windFrom }, .5, 0, 1);
+    expect(headwind.speed).toBeGreaterThan(0);
+    expect(headwind.speed).toBeLessThan(auto.speed * .6);
+    const run = sailingStep({ ...start, heading: windFrom + Math.PI }, .5, 0, 1);
+    expect(run.trim).toBeGreaterThan(auto.trim);
+    expect(run.speed).toBeGreaterThan(headwind.speed);
+  });
+  it('changes wind and tidal set over time without moving a stopped boat', () => {
+    const start = newGame();
+    const ebb = sailingStep(start, .5, 0, 1, 0);
+    const flood = sailingStep(start, .5, 0, 1, 20);
+    expect(ebb.position.x).toBeLessThan(start.position.x);
+    expect(flood.position.x).toBeGreaterThan(start.position.x);
+    expect(ebb.speed).not.toBeCloseTo(flood.speed, 2);
+    expect(sailingStep(start, .5, 0, 0, 20).position).toEqual(start.position);
+  });
   it('moves a coherent wave field with time and damps it near shore', () => {
     const first = waveHeight(40, 35, 1);
     expect(waveHeight(40, 35, 2)).not.toBeCloseTo(first, 4);
     expect(Math.abs(waveHeight(40, 35, 1) - waveHeight(40.001, 35, 1))).toBeLessThan(.001);
-    let shoreEnergy = 0, seaEnergy = 0;
+    let shoreEnergy = 0, seaEnergy = 0, stormEnergy = 0;
     for (let i = 0; i < 1000; i++) {
       shoreEnergy += waveHeight(0, -5, i * .2) ** 2;
       seaEnergy += waveHeight(80, 35, i * .2) ** 2;
+      stormEnergy += waveHeight(80, -210, i * .2) ** 2;
       expect(Math.abs(waveHeight(80, 35, i * .2))).toBeLessThan(1.3);
     }
     expect(Math.sqrt(shoreEnergy / seaEnergy)).toBeGreaterThan(.25);
     expect(Math.sqrt(shoreEnergy / seaEnergy)).toBeLessThan(.45);
+    expect(Math.sqrt(stormEnergy / seaEnergy)).toBeGreaterThan(1.3);
   });
   it('requires an accurate shore dig and reveals the vault only after all three caches', () => {
     let state = newGame();

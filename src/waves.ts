@@ -12,7 +12,8 @@ const WAVES = [
 function attenuation(x: number, z: number): number {
   const distance = Math.min(...ISLANDS.map(island => Math.hypot(x - island.x, z - island.z)));
   const t = Math.max(0, Math.min(1, (distance - 17) / 12));
-  return .35 + .65 * t * t * (3 - 2 * t);
+  const storm = Math.max(0, Math.min(1, (-z - 145) / 45));
+  return (.35 + .65 * t * t * (3 - 2 * t)) * (1 + .42 * storm * storm * (3 - 2 * storm));
 }
 
 export function waveHeight(x: number, z: number, time: number): number {
@@ -35,6 +36,11 @@ export const waveGlsl = `
     float t=clamp((d-17.)/12.,0.,1.);
     float attenuation=.35+.65*t*t*(3.-2.*t);
     vec2 attenuationSlope=.65*6.*t*(1.-t)/12.*(p-nearest)/max(d,.001);
+    float storm=clamp((-p.y-145.)/45.,0.,1.);
+    float swell=1.+.42*storm*storm*(3.-2.*storm);
+    attenuationSlope*=swell;
+    attenuationSlope.y-=attenuation*.42*6.*storm*(1.-storm)/45.;
+    attenuation*=swell;
     vec3 surface=vec3(0.);
     ${WAVES.map((wave, i) => `
       float phase${i}=dot(p,vec2(${number(wave.x)},${number(wave.z)}))-uTime*${number(wave.speed)}+${number(wave.phase)};

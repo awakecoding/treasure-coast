@@ -38,6 +38,12 @@ can also be hosted at a GitHub Pages project subpath such as
   also work with a mouse or pointer.
 - Sailing into any shore lands automatically. Walk into the water to return
   to the boat. Use Dig ashore and Bank or Harbor near the home harbor.
+- **Wind and trim:** the trim button shows where the wind comes from, its
+  strength, and your boat speed. Auto follows the wind. Tap the button or
+  press **T** to cycle Auto, Close, Reach and Run. Matching the suggested
+  setting manually is faster: use Close toward the wind, Reach across it,
+  and Run with it behind you. A headwind slows you without stranding you.
+  Currents push you off course while moving, but not when stopped.
 - Use Chart for bearings and Pause for sound, reduced motion and harbor tow.
   Settings and the voyage are saved in browser-local storage when available.
 - The north-up minimap stays visible while sailing and walking. Its shoreline
@@ -63,8 +69,9 @@ With Node.js 22 installed, run `npm ci`, then `npm run build`. The deployable
 site is in `dist`. Run `npm test` for the deterministic expedition rules.
 The `?quality=low` URL option reduces rendering cost; `?quality=high`
 disables the automatic quality fallback. Actual device performance varies.
-The sea uses six shared directional wave modes with sharper crests, wind-ripple
-normals and shape-driven foam/glints. The boat samples the same wave field.
+The sea uses six directional wave modes with stronger southern swells,
+wind ripples, refracted shallows and crest foam. The boat samples the same
+wave field. High detail adds planar reflections to the shared HDR sky.
 This is a WebGL approximation, not an FFT ocean or fluid simulation.
 
 See `CREDITS.md` and the generated `dist\licenses\` directory for asset provenance

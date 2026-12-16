@@ -9,7 +9,7 @@ import {
   type GameState, type Island, type Point, type Result,
 } from './simulation';
 import { GameStore } from './storage';
-import { resolveSeaPosition, sailingStep, walkStep } from './sailing';
+import { resolveSeaPosition, sailPlan, sailingStep, TRIMS, walkStep, type Trim } from './sailing';
 import { nearestShorePoint, shoreDistance, shorePoint } from './shoreline';
 import { waveHeight } from './waves';
 import { Minimap } from './minimap';
@@ -50,6 +50,7 @@ app.innerHTML = `
     </div>
     <div class="actions">
       <button id="action" class="primary-control" hidden>Dig</button>
+      <button id="trim" title="Change sail trim (T)"><span id="breeze"></span><strong id="sheet"></strong></button>
     </div>
     <div id="overlay" class="overlay" hidden></div>
   </main>`;
@@ -72,6 +73,10 @@ const action = element<HTMLButtonElement>('#action');
 const hullText = element<HTMLElement>('#hull');
 const cargoText = element<HTMLElement>('#cargo');
 const windText = element<HTMLElement>('#wind');
+const trimButton = element<HTMLButtonElement>('#trim');
+const breeze = element<HTMLElement>('#breeze');
+const sheet = element<HTMLElement>('#sheet');
+let trimSetting: Trim = 'Auto';
 const stick = element<HTMLElement>('#stick');
 const minimapButton = element<HTMLButtonElement>('#minimap');
 const minimap = new Minimap(element<HTMLCanvasElement>('#minimap canvas'), element<HTMLElement>('.minimap-caption'));
@@ -219,6 +224,7 @@ function updateHud(): void {
   cargoText.textContent = String(state.cargo);
   const island = currentIsland();
   clue.hidden = state.mode !== 'land' || !island;
+  trimButton.hidden = state.mode !== 'sea';
   if (state.mode === 'land' && island) {
     const target = shoreTarget(state, island);
     clue.hidden = !target;
@@ -236,6 +242,12 @@ function updateHud(): void {
     action.disabled = !target;
     windText.textContent = 'ON FOOT · HOLD TO MOVE';
   } else {
+    const plan = sailPlan(state.position, state.heading, elapsed, trimSetting);
+    const compass = ['N','NE','E','SE','S','SW','W','NW'];
+    const from = compass[(Math.round(plan.windFrom * 4 / Math.PI) + 8) % 8];
+    breeze.textContent = `${from} ${Math.round(plan.strength)} kn · ${Math.abs(state.speed).toFixed(1)} kn boat`;
+    sheet.textContent = trimSetting === 'Auto' ? `Auto trim · ${plan.best}` :
+      `${trimSetting} · ${trimSetting === plan.best ? 'Best trim' : `Try ${plan.best}`}`;
     const targetIsland = nextTarget(state);
     const selectedIsland = selected && ISLANDS.find(item => distance(item, selected!) < .01);
     const destination = selectedIsland ? nearestShore(selectedIsland) :
@@ -249,7 +261,7 @@ function updateHud(): void {
     action.textContent = state.cargo > 0 ? 'Bank' : 'Harbor';
     action.disabled = false;
     windText.textContent = state.hull <= 0 ? 'HULL DAMAGED · OPEN PAUSE FOR TOW' :
-      `HOLD TO MOVE · ${Math.abs(state.speed).toFixed(1)} kn`;
+      'HOLD TO MOVE';
   }
 }
 
@@ -369,6 +381,7 @@ function pausePanel(): void {
   controls.textContent = touchMode
     ? 'Hold the thumb stick to move and turn; release to stop. Sail into any island to land, and walk into the sea to leave. Drag the view to look around ashore.'
     : 'Hold W/S or the up/down arrows to move, and A/D or left/right to turn. Release to stop. Sail into any island to land; walk into the sea to leave.';
+  controls.textContent += ' Wind is shown by where it blows from. Tap the trim button or press T to cycle Auto, Close, Reach and Run. Match the suggested trim to outrun Auto. Steer across headwinds and compensate for currents.';
   const choices = document.createElement('div'); choices.className = 'panel-choices';
   choices.append(button(state.muted ? 'Sound · off' : 'Sound · on', () => {
     state = { ...state, muted: !state.muted };
@@ -399,6 +412,12 @@ function pausePanel(): void {
 element<HTMLButtonElement>('#chart').addEventListener('click', chartPanel);
 minimapButton.addEventListener('click', chartPanel);
 element<HTMLButtonElement>('#pause').addEventListener('click', pausePanel);
+function cycleTrim(): void {
+  if (paused || state.mode !== 'sea') return;
+  trimSetting = TRIMS[(TRIMS.indexOf(trimSetting) + 1) % TRIMS.length];
+  updateHud();
+}
+trimButton.addEventListener('click', cycleTrim);
 action.addEventListener('click', () => {
   if (state.mode === 'land') apply(dig(state));
   else if (action.textContent === 'Harbor') harborPanel();
@@ -418,6 +437,7 @@ window.addEventListener('keydown', event => {
   if (event.key === 'Escape') { if (overlay.hidden) pausePanel(); else closeOverlay(); return; }
   if (paused || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   const key = event.key.toLowerCase();
+  if (key === 't' && !event.repeat) cycleTrim();
   if (['w', 's', 'a', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
     if (event.repeat && !keys.has(key)) return;
     if (state.mode === 'land') chestUntil = 0;
@@ -494,7 +514,7 @@ function updateCamera(): void {
       distance(state.position, island) < 40 ? shoreDistance(island, state.position) : 40));
     const coastalLift = Math.max(0, Math.min(1, (20 - distanceToShore) / 12));
     const back = THREE.MathUtils.lerp(window.innerWidth < window.innerHeight ? 20 : 13, 4, coastalLift);
-    const side = THREE.MathUtils.lerp(window.innerWidth < window.innerHeight ? 3 : 5, 14, coastalLift);
+    const side = THREE.MathUtils.lerp(window.innerWidth < window.innerHeight ? -4 : -6, -14, coastalLift);
     let cameraPoint = { x: state.position.x - Math.sin(heading) * back + Math.cos(heading) * side,
       z: state.position.z + Math.cos(heading) * back + Math.sin(heading) * side };
     for (const island of ISLANDS) {
@@ -536,7 +556,8 @@ function frame(now: number): void {
         (held.has('left') || keys.has('a') || keys.has('arrowleft') ? 1 : 0);
       const throttle = (held.has('forward') || keys.has('w') || keys.has('arrowup') ? 1 : 0) -
         (held.has('back') || keys.has('s') || keys.has('arrowdown') ? 1 : 0) - touchControls.y;
-      state = sailingStep(state, dt, Math.max(-1, Math.min(1, turn + touchControls.x)), Math.max(-1, Math.min(1, throttle)));
+      state = sailingStep(state, dt, Math.max(-1, Math.min(1, turn + touchControls.x)),
+        Math.max(-1, Math.min(1, throttle)), elapsed, trimSetting);
       if (state.hull <= 0 && !overlay.hidden) state.sailing = false;
     } else moveOnLand(dt);
     if (priorHull > 0 && state.hull <= 0) announce('Hull damaged. Open Pause to call a harbor tow.', 12000);
@@ -569,7 +590,7 @@ function frame(now: number): void {
       }
     }
     updateCamera();
-    world.update(elapsed, state.reducedMotion, state.speed);
+    world.update(elapsed, state.reducedMotion, state.speed, trimSetting, dt);
     updateHud();
   }
   if (!document.hidden && (!paused || renderDirty)) {
