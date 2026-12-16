@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { terrainHeight } from './shoreline';
 import { sailPlan, type Trim } from './sailing';
 import type { Point } from './simulation';
@@ -225,12 +225,16 @@ function makeFrond(material: THREE.Material, length: number, seed: number, age: 
     for (const side of [-1, 1]) {
       const span = side * width * (.8 + rand() * .35);
       const tip = [a[0] + span, a[1] - width * (.33 + rand() * .62), a[2] + .2 + t * .35];
-      const mid = [a[0] + span * .53, a[1] - .07 + rand() * .13, a[2] + .12];
-      const fold = [mid[0], mid[1] + .035, mid[2] + length * .036];
+      const mid = [a[0] + span * .48, a[1] - .07 + rand() * .13, a[2] + .12];
+      const fold = [mid[0], mid[1] + .022, mid[2] + length * .027];
+      const outer = [a[0] + span * .81, mid[1] * .57 + tip[1] * .43, mid[2] * .56 + tip[2] * .44];
+      const edge = [outer[0], outer[1] + .012, outer[2] + length * .015];
       const shade = .68 + rand() * .45;
       addTriangle(a, mid, back, shade);
       addTriangle(mid, fold, back, shade * .82);
-      addTriangle(mid, tip, fold, shade * .9);
+      addTriangle(mid, outer, fold, shade * .94);
+      addTriangle(outer, edge, fold, shade * .89);
+      addTriangle(outer, tip, edge, shade * .85);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -320,16 +324,31 @@ function makePalm(height: number, seed: number, fronds: AnimatedFrond[], bark: T
 
 function makeRock(scale: number, seed: number, material: THREE.Material): THREE.Mesh {
   const rand = random(seed);
-  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const geo = new THREE.IcosahedronGeometry(1, scale < .4 ? 2 : 7);
   const p = geo.getAttribute('position') as THREE.BufferAttribute;
+  const colors: number[] = [];
+  const tint = new THREE.Color('#c1bbac').lerp(new THREE.Color('#e9dfc9'), rand());
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const n = 1 + 0.16 * Math.sin(x * 7 + seed) * Math.cos(z * 9 - seed) +
-      .07 * Math.sin(x * 13 + y * 9 + z * 11 + seed);
-    p.setXYZ(i, x * n, y * n, z * n);
+    const bedding = y + .18 * x + .05 * Math.sin(5 * z + seed);
+    const seam = Math.pow(Math.abs(Math.sin(bedding * 6 + seed)), 12);
+    const n = 1 + .12 * Math.sin(x * 4 + seed) * Math.cos(z * 5 - seed) +
+      .052 * Math.sin(x * 9 + y * 7 + z * 11 + seed) - .055 * seam;
+    const spread = n * (1 - .17 * y);
+    p.setXYZ(i, x * spread + .12 * y, y * (.55 + .45 * n) * (1.19 - .26 * y * y), z * spread);
+    const light = (.63 + 1.22 * THREE.MathUtils.smoothstep(y, -.65, .8)) * (1 - .28 * seam);
+    colors.push(tint.r * light, tint.g * light, tint.b * light);
   }
-  geo.computeVertexNormals();
-  const rock = new THREE.Mesh(geo, material);
+  // Smooth across the longitude seam without welding the texture coordinates.
+  const uv = geo.getAttribute('uv');
+  geo.deleteAttribute('uv');
+  geo.deleteAttribute('normal');
+  const surface = mergeVertices(geo);
+  surface.computeVertexNormals();
+  const rounded = surface.toNonIndexed();
+  rounded.setAttribute('uv', uv);
+  rounded.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const rock = new THREE.Mesh(rounded, material);
   rock.scale.set(scale * (0.8 + rand() * 0.35), scale * (0.7 + rand() * 0.5), scale);
   rock.castShadow = rock.receiveShadow = true;
   return rock;
@@ -339,42 +358,80 @@ function onVaultTrail(seed: number, x: number, z: number): boolean {
   return seed === 1 && Math.abs(x) < 2 && z > -8 && z < 0;
 }
 
+function leafTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = random(853);
+  ctx.fillStyle = '#deded5';
+  ctx.fillRect(0, 0, 256, 512);
+  for (const side of [-1, 1]) {
+    for (let y = 540; y > 0; y -= 2 + rand() * 3) {
+      ctx.beginPath();
+      ctx.moveTo(128, y);
+      ctx.quadraticCurveTo(128 + side * 70, y - 20, 128 + side * 128, y - 83 + rand() * 9);
+      ctx.strokeStyle = rand() < .25 ? '#ffffc499' : '#36472242';
+      ctx.lineWidth = .6 + rand() * 2;
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = '#fffabf';
+  ctx.beginPath();
+  ctx.moveTo(124, 512); ctx.lineTo(128, 0); ctx.lineTo(132, 512);
+  ctx.fill();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.anisotropy = 4;
+  return texture;
+}
+
 function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: number, landmarkZ: number,
-  wind: THREE.IUniform<number>): THREE.Mesh {
+  wind: THREE.IUniform<number>, leaves: THREE.Texture): THREE.Mesh {
   const rand = random(seed * 781);
-  const vertices: number[] = [], colors: number[] = [];
+  const detail = random(seed * 1247);
+  const vertices: number[] = [], colors: number[] = [], uvs: number[] = [], indices: number[] = [];
   const flexibility: number[] = [];
   const stem = (x: number, y: number, z: number, tx: number, ty: number, tz: number, radius: number) => {
-    for (let i = 0; i < 5; i++) {
-      const a = i * TAU / 5, b = (i + 1) * TAU / 5;
-      const ax = Math.cos(a) * radius, az = Math.sin(a) * radius;
-      const bx = Math.cos(b) * radius, bz = Math.sin(b) * radius;
-      vertices.push(x+ax,y,z+az, x+bx,y,z+bz, tx+ax*.4,ty,tz+az*.4,
-        tx+ax*.4,ty,tz+az*.4, x+bx,y,z+bz, tx+bx*.4,ty,tz+bz*.4);
-      for (let k = 0; k < 6; k++) {
-        colors.push(.13, .091, .045);
+    const start = vertices.length / 3;
+    for (let i = 0; i < 8; i++) {
+      const a = i * TAU / 8;
+      const tone = .55 + detail() * .45;
+      for (const t of [0, 1]) {
+        const r = radius * (1 - t * .65);
+        vertices.push(x + (tx - x) * t + Math.cos(a) * r, y + (ty - y) * t, z + (tz - z) * t + Math.sin(a) * r);
+        colors.push(.105 * tone, .076 * tone, .038 * tone);
+        uvs.push(.1 + i * .035, t);
         flexibility.push(0);
       }
+      const v = start + i * 2, next = start + (i + 1) % 8 * 2;
+      indices.push(v, v + 1, next, next, v + 1, next + 1);
     }
   };
   const leaf = (cx: number, cy: number, cz: number, angle: number, length: number, width: number,
     lift: number, shade: number) => {
     const dx = Math.cos(angle), dz = Math.sin(angle), sx = -dz, sz = dx;
     const olive = rand();
-    const emit = (t: number, side: number) => {
-      const across = width * side * Math.sin(t * PI);
-      const y = cy + lift * t * (2.75 - 2.25 * t) - Math.abs(across) * .38;
-      vertices.push(cx + dx * length * t + sx * across, y, cz + dz * length * t + sz * across);
-      flexibility.push(t * t * length);
-      const light = shade * (.42 + t * .58) * (side === 0 ? 1.18 : .8);
-      colors.push((.018 + .14 * olive) * light, (.105 + .19 * olive) * light, (.055 - .035 * olive) * light);
-    };
-    const segments = quality === 'high' ? 6 : 4;
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < segments; i++) {
-        const a = i / segments, b = (i + 1) / segments;
-        if (i > 0) { emit(a, 0); emit(a, side); emit(b, 0); }
-        if (i < segments - 1) { emit(b, 0); emit(a, side); emit(b, side); }
+    const segments = quality === 'high' ? 10 : 6;
+    const twist = detail() - .5, curl = detail() * .58;
+    const start = vertices.length / 3;
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const arc = lift * t * (2.45 - (1.82 + curl) * t);
+      const bend = twist * length * t * t * .45;
+      for (let side = -1; side <= 1; side++) {
+        const across = width * side * Math.sin(t * PI) ** .76 * (.91 + detail() * .16);
+        const y = cy + arc - Math.abs(across) * .32 + twist * across * t * 1.8;
+        vertices.push(cx + dx * length * t + sx * (across + bend), y, cz + dz * length * t + sz * (across + bend));
+        uvs.push(.5 + side * .5, t);
+        flexibility.push(t * t * length);
+        const light = shade * (.36 + t * .69) * (side === 0 ? 1.12 : .93);
+        colors.push((.04 + .094 * olive) * light, (.13 + .12 * olive) * light, (.036 - .022 * olive) * light);
+      }
+      if (i === segments) break;
+      for (let j = 0; j < 2; j++) {
+        const v = start + i * 3 + j;
+        if (i > 0) indices.push(v, v + 1, v + 3);
+        if (i < segments - 1) indices.push(v + 3, v + 1, v + 4);
       }
     }
   };
@@ -386,15 +443,17 @@ function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: numbe
         onVaultTrail(seed, x - landmarkX, z - landmarkZ)) continue;
     const base = terrainHeight(x, z, seed);
     const tall = r < 13 && rand() < .24;
-    const h = tall ? 1.2 + rand() * 1.5 : .06;
+    const h = tall ? .6 + rand() * 1.1 : .06;
+    const lean = (detail() - .5) * h * .45;
     const leafCount = tall ? 12 : 9;
     for (let j = 0; j < leafCount; j++) {
       const direction = j / leafCount * TAU + rand() * .35;
       const size = (tall ? 1.05 : .55) * (.7 + rand() * .7);
-      leaf(x, base - .06 + h * (.35 + rand() * .65), z, direction, size, size * (.12 + rand() * .12),
+      const t = .12 + rand() * .88;
+      leaf(x + lean * t, base - .06 + h * t, z, direction, size, size * (.095 + rand() * .1),
         size * (.52 + rand() * .95), .72 + rand() * .65);
     }
-    if (tall) stem(x,base-.1,z, x,base+h,z,.06);
+    if (tall) stem(x,base-.1,z, x+lean,base+h,z,.045);
   }
   const treeCount = quality === 'high' ? 8 : 5;
   for (let i = 0; i < treeCount; i++) {
@@ -424,24 +483,35 @@ function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: numbe
     const x = Math.cos(angle) * r, z = Math.sin(angle) * r;
     if (Math.abs(x + 1.15 * Math.sin(z * .48 + seed)) < 1.6 || Math.hypot(x - landmarkX, z - landmarkZ) < 1.2 ||
         onVaultTrail(seed, x - landmarkX, z - landmarkZ)) continue;
-    const height = .12 + rand() * .28;
+    const height = .14 + rand() * .26;
     const straw = rand();
     for (let j = 0; j < 12; j++) {
       const a = j * 2.4, dx = Math.cos(a), dz = Math.sin(a);
       const px = x + rand() * .32 * dx, pz = z + rand() * .32 * dz;
       const y = terrainHeight(px, pz, seed) - .045;
       const h = height * (.5 + rand() * .65);
-      vertices.push(px-dz*.024,y,pz+dx*.024, px+dz*.024,y,pz-dx*.024, px+h*dx*.65,y+h,pz+h*dz*.65);
-      flexibility.push(0, 0, h * 1.5);
-      colors.push(.045,.064,.012, .067,.088,.015, .16+.34*straw,.29+.17*straw,.046+.065*straw);
+      const v = vertices.length / 3;
+      const w = .009 + detail() * .009, reach = h * (.38 + detail() * .84);
+      const mx = px + reach * dx * .31, mz = pz + reach * dz * .31;
+      vertices.push(px-dz*w,y,pz+dx*w, px+dz*w,y,pz-dx*w,
+        mx-dz*w*.64,y+h*.72,mz+dx*w*.64, mx+dz*w*.64,y+h*.72,mz-dx*w*.64,
+        px+reach*dx,y+h,pz+reach*dz);
+      indices.push(v,v+1,v+2, v+2,v+1,v+3, v+2,v+3,v+4);
+      uvs.push(.4,0, .6,0, .4,.7, .6,.7, .5,1);
+      flexibility.push(0, 0, h * .45, h * .45, h * 1.5);
+      colors.push(.04,.055,.009, .05,.07,.01, .12,.18,.03, .14,.2,.035, .19+.19*straw,.3+.09*straw,.05+.04*straw);
     }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.setAttribute('flexibility', new THREE.Float32BufferAttribute(flexibility, 1));
-  const growth = new THREE.Mesh(geometry, foliageMaterial(wind));
+  const material = foliageMaterial(wind);
+  material.map = leaves;
+  const growth = new THREE.Mesh(geometry, material);
   growth.castShadow = growth.receiveShadow = true;
   return growth;
 }
@@ -824,42 +894,66 @@ function makeBoat(woodTexture: THREE.Texture, woodNormal: THREE.Texture, canvasT
 
 function makeChest(woodTexture: THREE.Texture): THREE.Group {
   const chest = new THREE.Group();
-  const wood = new THREE.MeshStandardMaterial({ map: woodTexture, color: '#8f572e', roughness: 0.8 });
-  const gold = new THREE.MeshStandardMaterial({ color: '#d5a846', metalness: 0.78, roughness: 0.25 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.72, 0.9), wood);
-  body.position.y = 0.37;
-  body.castShadow = true;
-  chest.add(body);
-  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.5, 16, 1, false, 0, PI), wood);
-  lid.rotation.z = PI / 2;
-  lid.rotation.x = PI / 2;
-  lid.position.y = 0.73;
-  chest.add(lid);
-  for (const x of [-0.52, 0.52]) {
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.76, 0.94), gold);
-    band.position.set(x, 0.38, 0);
-    chest.add(band);
-    const arch = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.045, 6, 20, PI), gold);
-    arch.rotation.y = PI / 2;
-    arch.position.set(x, 0.73, 0);
-    chest.add(arch);
+  const wood = new THREE.MeshStandardMaterial({ map: woodTexture, color: '#d89460', roughness: .8 });
+  const gold = new THREE.MeshStandardMaterial({ color: '#edb74d', metalness: .55, roughness: .32 });
+  const lining = new THREE.MeshStandardMaterial({ color: '#481728', roughness: .95 });
+  function plank(parent: THREE.Group, material: THREE.Material, width: number, height: number, depth: number,
+    x: number, y: number, z: number) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    parent.add(mesh);
   }
-  const lock = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.07), gold);
-  lock.position.set(0, 0.67, 0.48);
-  chest.add(lock);
-  const coinGeometry = new THREE.CylinderGeometry(0.12, 0.12, 0.025, 16);
-  const gemGeometry = new THREE.OctahedronGeometry(0.14);
+  plank(chest, wood, 1.5, .68, .9, 0, .3, 0);
+  plank(chest, gold, 1.54, .055, .94, 0, .61, 0);
+  plank(chest, gold, 1.54, .07, .94, 0, .06, 0);
+  plank(chest, lining, 1.41, .03, .81, 0, .635, 0);
+  // Build the curved shell and straps in the same frame, hinged at the back rim.
+  const lid = new THREE.Group();
+  lid.position.set(0, .65, -.45);
+  lid.rotation.x = -1.88;
+  chest.add(lid);
+  function arch(inner: number, outer: number, width: number, x: number, material: THREE.Material) {
+    const profile = new THREE.Shape();
+    profile.absarc(0, 0, outer, 0, PI, false);
+    if (inner) profile.absarc(0, 0, inner, PI, 0, true);
+    profile.closePath();
+    const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(profile, { depth: width, bevelEnabled: false }), material);
+    mesh.rotation.y = -PI / 2;
+    mesh.position.set(x + width / 2, 0, .45);
+    lid.add(mesh);
+  }
+  arch(.39, .45, 1.5, 0, wood);
+  arch(.38, .39, 1.4, 0, lining);
+  for (const x of [-.72, .72]) arch(0, .45, .06, x, wood);
+  plank(lid, gold, 1.54, .05, .07, 0, 0, .87);
+  for (const x of [-0.52, 0.52]) {
+    plank(chest, gold, .09, .61, .95, x, .33, 0);
+    arch(.448, .47, .09, x, gold);
+  }
+  plank(chest, gold, .23, .24, .06, 0, .49, .48);
+  plank(chest, lining, .04, .1, .01, 0, .49, .515);
+  const pile = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 10, 0, TAU, 0, PI / 2), gold);
+  pile.scale.set(.69, .2, .39);
+  pile.position.y = .65;
+  chest.add(pile);
+  const coins = new THREE.InstancedMesh(new THREE.CylinderGeometry(.092, .092, .028, 20), gold, 96);
+  const coin = new THREE.Object3D();
+  const gemGeometry = new THREE.OctahedronGeometry(.115);
   const gemMaterial = new THREE.MeshStandardMaterial({ color: '#34bd9d', emissive: '#063f31', metalness: 0.4, roughness: 0.18 });
   const rand = random(987);
-  for (let i = 0; i < 16; i++) {
-    const coin = new THREE.Mesh(coinGeometry, gold);
-    coin.position.set((rand() - 0.5) * 2.4, 0.04 + rand() * 0.06, 0.52 + rand() * 0.65);
-    coin.rotation.set(rand() * 0.35, rand() * TAU, rand() * 0.35);
-    chest.add(coin);
+  for (let i = 0; i < coins.count; i++) {
+    const x = (rand() - .5) * 1.26, z = (rand() - .5) * .65;
+    const mound = Math.sqrt(Math.max(0, 1 - (x / .69) ** 2 - (z / .39) ** 2));
+    coin.position.set(x, .66 + .2 * mound + rand() * .025, z);
+    coin.rotation.set(rand() - .5, rand() * TAU, rand() - .5);
+    coin.updateMatrix();
+    coins.setMatrixAt(i, coin.matrix);
   }
+  chest.add(coins);
   for (let i = 0; i < 4; i++) {
     const gem = new THREE.Mesh(gemGeometry, gemMaterial);
-    gem.position.set((rand() - 0.5) * 1.8, 0.13, 0.7 + rand() * 0.45);
+    gem.position.set((i - 1.5) * .32, i === 1 || i === 2 ? .89 : .8, i % 2 ? .17 : -.07);
     gem.rotation.set(rand() * PI, rand() * PI, rand() * PI);
     chest.add(gem);
   }
@@ -868,10 +962,18 @@ function makeChest(woodTexture: THREE.Texture): THREE.Group {
   const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.055, 8, 32), gold);
   const face = new THREE.Mesh(new THREE.CircleGeometry(0.31, 32),
     new THREE.MeshStandardMaterial({ color: '#e9dcb6', roughness: 0.55 }));
-  const needle = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.42, 4), gemMaterial);
-  needle.position.z = 0.025;
-  relic.add(bezel, face, needle);
-  relic.position.set(0, 1.43, 0.04);
+  const rose = new THREE.Shape();
+  rose.moveTo(.28, 0);
+  for (let i = 1; i < 16; i++) {
+    const angle = i * PI / 8;
+    const radius = i % 2 ? .075 : i % 4 ? .17 : .28;
+    rose.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius);
+  }
+  rose.closePath();
+  const star = new THREE.Mesh(new THREE.ShapeGeometry(rose), gemMaterial);
+  star.position.z = .012;
+  relic.add(bezel, face, star);
+  relic.position.set(0, 1.23, -.18);
   relic.rotation.x = -0.2;
   relic.visible = false;
   chest.add(relic);
@@ -974,9 +1076,9 @@ export class TreasureWorld {
     const rockTexture = photo(new URL('./assets/coast-diffuse.jpg', import.meta.url).href, 'coast rock', true);
     const rockNormal = photo(new URL('./assets/coast-normal.jpg', import.meta.url).href, 'coast rock normal');
     const rockMaterial = new THREE.MeshStandardMaterial({
-      color: '#eee8d8', map: rockTexture, normalMap: rockNormal,
-      normalScale: new THREE.Vector2(.3, .3), roughness: 1,
-      emissive: '#4c4a3c', emissiveIntensity: .12,
+      vertexColors: true, map: rockTexture, normalMap: rockNormal,
+      normalScale: new THREE.Vector2(.58, .58), roughness: .91,
+      emissive: '#615945', emissiveIntensity: .18,
     });
     this.scene.fog = new THREE.FogExp2('#bdd1d6', .00088);
     this.camera.position.set(0, 7, 42);
@@ -1209,6 +1311,7 @@ export class TreasureWorld {
     }, undefined, error => loadError('sunset.hdr', error));
 
     const foliageRand = random(442);
+    const leaves = leafTexture();
     islands.forEach((island, index) => {
       const seed = index * 3 + 1;
       const ground = makeIsland(seed, sand, sandNormal, quality);
@@ -1222,11 +1325,11 @@ export class TreasureWorld {
         detailPairs.push({ high: ground, low: lowGround });
       }
       const wind = this.waterMaterial.uniforms.uTime;
-      const undergrowth = makeUndergrowth(seed, quality, island.landmarkX - island.x, island.landmarkZ - island.z, wind);
+      const undergrowth = makeUndergrowth(seed, quality, island.landmarkX - island.x, island.landmarkZ - island.z, wind, leaves);
       undergrowth.position.set(island.x, 0, island.z);
       this.scene.add(undergrowth);
       if (quality === 'high') {
-        const lowGrowth = makeUndergrowth(seed, 'low', island.landmarkX - island.x, island.landmarkZ - island.z, wind);
+        const lowGrowth = makeUndergrowth(seed, 'low', island.landmarkX - island.x, island.landmarkZ - island.z, wind, leaves);
         lowGrowth.position.copy(undergrowth.position);
         lowGrowth.visible = false;
         this.scene.add(lowGrowth);
@@ -1237,6 +1340,23 @@ export class TreasureWorld {
         palm.position.set(x, terrainHeight(x - island.x, z - island.z, seed), z);
         this.scene.add(palm);
         if (extra) highOnly.push(palm);
+      };
+      const rubble: THREE.BufferGeometry[] = [];
+      const scatter = (x: number, z: number, radius: number, count: number) => {
+        const rand = random(713 * seed + rubble.length);
+        for (let j = 0; j < count; j++) {
+          const angle = rand() * TAU, spread = radius * (.8 + rand() * .8);
+          const px = x + Math.cos(angle) * spread, pz = z + Math.sin(angle) * spread;
+          const height = terrainHeight(px - island.x, pz - island.z, seed);
+          if (height < .06 || Math.hypot(px - island.landmarkX, pz - island.landmarkZ) < 1.25 ||
+              onVaultTrail(seed, px - island.landmarkX, pz - island.landmarkZ)) continue;
+          const stone = makeRock(.08 + rand() ** 2 * .31, 1700 + rubble.length, rockMaterial);
+          stone.scale.y *= .65;
+          stone.position.set(px, height, pz);
+          stone.rotation.y = angle;
+          stone.updateMatrix();
+          rubble.push(stone.geometry.applyMatrix4(stone.matrix));
+        }
       };
       if (index === 0) {
         addPalm(island.landmarkX - .78, island.landmarkZ + .9, 8.2, 800, false, -1);
@@ -1249,6 +1369,7 @@ export class TreasureWorld {
           rock.position.set(0, 1.45, side * 1.95);
           rock.rotation.x = side * .18;
           landmark.add(rock);
+          scatter(island.landmarkX, island.landmarkZ + side * 1.95, 1.2, 16);
         }
         landmark.position.set(island.landmarkX, terrainHeight(island.landmarkX - island.x, island.landmarkZ - island.z, seed), island.landmarkZ);
         this.scene.add(landmark);
@@ -1277,6 +1398,7 @@ export class TreasureWorld {
         const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
         rock.position.set(island.x + x, terrainHeight(x, z, seed) + 0.18, island.z + z);
         this.scene.add(rock);
+        scatter(rock.position.x, rock.position.z, rock.scale.z, 6);
       }
       for (let i = 0; i < 7; i++) {
         const angle = PI + i / 6 * PI;
@@ -1286,6 +1408,14 @@ export class TreasureWorld {
         const rock = makeRock(1.7 + foliageRand() * 1.3, 900 + index * 20 + i, rockMaterial);
         rock.position.set(island.x + x, terrainHeight(x, z, seed) + .25, island.z + z);
         this.scene.add(rock);
+        scatter(rock.position.x, rock.position.z, rock.scale.z, 9);
+      }
+      if (rubble.length) {
+        const stones = mergeGeometries(rubble);
+        if (!stones) throw new Error('Unable to merge coastal stones');
+        const scree = new THREE.Mesh(stones, rockMaterial);
+        scree.receiveShadow = true;
+        this.scene.add(scree);
       }
     });
 
@@ -1306,19 +1436,19 @@ export class TreasureWorld {
         const placements = meshes.map(() => [] as THREE.Matrix4[]);
         const extraPlacements = meshes.map(() => [] as THREE.Matrix4[]);
         const seed = index * 3 + 1;
-        const count = quality === 'high' ? 40 : 15;
+        const count = quality === 'high' ? 72 : 24;
         for (let i = 0; i < count; i++) {
           const angle = rand() * TAU, radius = 4 + Math.sqrt(rand()) * 10;
           const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
-          if (Math.abs(x) < 3.6 || onVaultTrail(seed, island.x + x - island.landmarkX, island.z + z - island.landmarkZ) ||
-              Math.hypot(island.x + x - island.landmarkX, island.z + z - island.landmarkZ) < 4) continue;
-          const scale = 1.1 + rand() * 1.1;
+          if (Math.abs(x) < 2.7 || onVaultTrail(seed, island.x + x - island.landmarkX, island.z + z - island.landmarkZ) ||
+              Math.hypot(island.x + x - island.landmarkX, island.z + z - island.landmarkZ) < 2.7) continue;
+          const scale = 1.7 + rand() * 1.55;
           const transform = new THREE.Object3D();
           transform.position.set(island.x + x, terrainHeight(x, z, seed), island.z + z);
           transform.rotation.y = rand() * TAU;
           transform.scale.setScalar(scale);
           transform.updateMatrix();
-          const target = i < 15 ? placements : extraPlacements;
+          const target = i < 24 ? placements : extraPlacements;
           target[i % meshes.length].push(transform.matrix.clone());
         }
         const group = new THREE.Group();
@@ -1377,7 +1507,7 @@ export class TreasureWorld {
     this.chestGlint = new THREE.Mesh(new THREE.ShapeGeometry(glintShape), new THREE.MeshBasicMaterial({
       color: '#fff3b0', transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide,
     }));
-    this.chestGlint.position.set(0.52, 1.06, 0.48);
+    this.chestGlint.position.set(.46, .93, .17);
     this.chest.add(this.chestGlint);
     this.scene.add(this.chest, this.goldSand);
 

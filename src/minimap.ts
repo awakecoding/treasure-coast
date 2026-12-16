@@ -1,4 +1,4 @@
-import { HOME, ISLANDS, distance, type GameState, type Point } from './simulation';
+import { HOME, ISLANDS, distance, landmarkAt, shoreTarget, type GameState, type Point } from './simulation';
 import { shoreRadius } from './shoreline';
 
 const SIZE = 160;
@@ -183,6 +183,8 @@ export class Minimap {
     }
     marker(HOME, 'H', '#f4d293');
     if (state.mode === 'land') marker(state.boat, 'B', '#f4d293');
+    const showLandmark = state.mode === 'land' && !state.landmarkReached && shoreTarget(state, nearest);
+    if (showLandmark) marker(landmarkAt(nearest), '★', '#ffdb83');
 
     ctx.save(); ctx.translate(CENTER, CENTER); ctx.rotate(heading);
     ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(7, 8); ctx.lineTo(0, 5); ctx.lineTo(-7, 8);
@@ -204,7 +206,7 @@ export class Minimap {
     ctx.strokeStyle = '#432615'; ctx.lineWidth = 1.5; ctx.beginPath();
     ctx.moveTo(26, 110); ctx.lineTo(26 + scaleLength, 110); ctx.stroke();
     ctx.font = 'bold 10px Georgia'; ctx.fillStyle = '#432615'; ctx.fillText(`${step} m`, 26 + scaleLength / 2, 118);
-    this.caption.textContent = state.mode === 'land' ? 'B Boat · H Harbor' :
+    this.caption.textContent = showLandmark ? '★ Landmark · B Boat' : state.mode === 'land' ? 'B Boat · H Harbor' :
       distance(state.position, HOME) <= 16 ? 'At harbor · H' : nearest.name;
     this.canvas.dataset.mode = state.mode;
     this.canvas.dataset.heading = String(heading);

@@ -38,11 +38,13 @@ Open `http://127.0.0.1:4319/`. If that port is in use, choose another port.
 HTTP is required; do not open the file directly.
 No account or network service is needed after loading.
 
-- **Touch:** tap Sail or Walk to move hands-free and Stop to brake. Tap
-  2× speed to switch between normal and fast travel. Swipe the scene to steer
-  at sea or look around ashore. For fine adjustments or reverse, drag the
-  movement button instead and release to stop. Tap travel stops at landmarks;
-  landing or boarding resets both movement and speed.
+- **Touch:** drag from the lower left to move and release to stop. Drag a
+  little for precision or farther for speed. At sea, push up to sail, angle
+  left or right to steer, or pull back to reverse. Slide up to **Cruise** and
+  release to sail hands-free. Tap **Stop** or touch the movement area to brake.
+  Ashore, drag in any direction relative to the camera, including sideways.
+  Swipe the scene with your other thumb to steer or look around. Tap **2× speed**
+  for fast travel. Landing or boarding resets both movement and speed.
 - **Keyboard:** hold W/S or the up/down arrows to move, A/D or left/right
   arrows to turn, and release to stop. Hold Shift for fine turns and slower
   movement. Press E to dig, bank or open Harbor when available. Escape opens Pause. The visible arrows
@@ -54,8 +56,11 @@ No account or network service is needed after loading.
   If the count is right but you're off to one side, follow the signal's
   compass correction. Gold Dig and a full signal mean the chest is in reach.
   Leaving the island resets the trail, not your collected treasure.
-- Sailing into any shore lands automatically. Walk into the water to return
-  to the boat. Use Bank or Harbor near the home harbor.
+- The boat slows near shore. Steer into the beach to land automatically or
+  glide alongside to pass. Follow the star on the minimap to the landmark.
+  Wade out a few steps to board facing open water, or turn back to stay ashore.
+  After either crossing, center the thumbstick or lift your thumb before moving
+  again. Use Bank or Harbor near the home harbor.
 - **Wind and trim:** the trim button shows where the wind comes from, its
   strength, and your boat speed. Auto follows the wind. Tap the button or
   press **T** to cycle Auto, Close, Reach and Run. Matching the suggested
