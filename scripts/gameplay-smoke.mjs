@@ -74,7 +74,8 @@ async function lookAt(target) {
 async function walkTo(target, expectSea = false) {
   await lookAt(target);
   const p = await stick();
-  await down(1, p.x, p.y - p.r);
+  await down(1, p.x, p.y);
+  await move(1, p.x, p.y - p.r);
   await page.waitForFunction(({ target, expectSea }) => {
     const n = JSON.parse(document.querySelector('.world').dataset.navigation);
     return n.mode === 'sea' || (!expectSea && Math.hypot(n.x - target.x, n.z - target.z) < .75);
@@ -111,7 +112,8 @@ async function leaveToward(island, target) {
   assert.equal((await nav()).mode, 'sea');
   // Travel away from the departing shore before turning toward a distant target.
   const p = await stick();
-  await down(1, p.x, p.y - p.r);
+  await down(1, p.x, p.y);
+  await move(1, p.x, p.y - p.r);
   await page.waitForTimeout(2200);
   await up(1);
 }
@@ -137,7 +139,8 @@ try {
   assert.equal(await page.locator('#lever, #sail, #board').count(), 0);
   let p = await stick();
   const before = await nav();
-  await down(1, p.x, p.y - p.r);
+  await down(1, p.x, p.y);
+  await move(1, p.x, p.y - p.r);
   await page.waitForTimeout(1200);
   await up(1);
   assert.ok((await nav()).z < before.z - .5, 'holding the stick moves the boat');
@@ -146,7 +149,8 @@ try {
   await page.waitForTimeout(700);
   assert.ok(dist(stopped, await nav()) < .1, 'release brings the boat to a stop');
   p = await stick();
-  await down(1, p.x + p.r, p.y);
+  await down(1, p.x, p.y);
+  await move(1, p.x + p.r, p.y);
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(200);
   assert.match(await page.locator('.stick-thumb').getAttribute('style'), /translate\(-50%, -50%\)/);

@@ -55,16 +55,28 @@ function shoreline(island: Island): Point[] {
 }
 
 export function shoreDistance(island: Island, point: Point): number {
+  return shoreContact(island, point).distance;
+}
+
+export function shoreContact(island: Island, point: Point) {
   const points = shoreline(island);
   let minSquared = Infinity, inside = false;
+  let nx = 0, nz = 0;
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
     const a = points[j], b = points[i];
     const dx = b.x - a.x, dz = b.z - a.z;
     const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.z - a.z) * dz) / (dx * dx + dz * dz)));
-    minSquared = Math.min(minSquared, (point.x - a.x - t * dx) ** 2 + (point.z - a.z - t * dz) ** 2);
+    const x = point.x - a.x - t * dx, z = point.z - a.z - t * dz;
+    const squared = x * x + z * z;
+    if (squared < minSquared) {
+      minSquared = squared;
+      nx = x;
+      nz = z;
+    }
     if ((a.z > point.z) !== (b.z > point.z) && point.x < (b.x - a.x) * (point.z - a.z) / (b.z - a.z) + a.x) inside = !inside;
   }
-  return Math.sqrt(minSquared) * (inside ? -1 : 1);
+  const distance = Math.sqrt(minSquared) * (inside ? -1 : 1);
+  return { distance, nx: nx / (distance || 1), nz: nz / (distance || 1) };
 }
 
 export function nearestShorePoint(island: Island, point: Point): Point {

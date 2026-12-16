@@ -9,7 +9,7 @@ import {
   type GameState, type Island, type Point, type Result,
 } from './simulation';
 import { GameStore } from './storage';
-import { edgeWarning, plotCourse, resolveSeaPosition, sailPlan, sailingStep, TRIMS, walkStep, type Trim } from './sailing';
+import { edgeWarning, plotCourse, resolveSeaPosition, sailPlan, sailingStep, shoreHint, TRIMS, walkStep, type Trim } from './sailing';
 import { shoreDistance, shorePoint } from './shoreline';
 import { waveHeight } from './waves';
 import { Minimap } from './minimap';
@@ -32,6 +32,7 @@ app.innerHTML = `
       <span id="direction">Ahead</span>
     </section>
     <div class="notice" role="status" id="notice"></div>
+    <div class="shore-hint" role="status" id="shore-hint" hidden></div>
     <button class="minimap" id="minimap" aria-label="Open full chart from minimap" title="North-up coastal map. H: harbor, B: moored boat, T/S/L: island bearings. Open the full chart.">
       <canvas width="320" height="320" aria-hidden="true"></canvas>
       <span class="minimap-caption"></span>
@@ -46,10 +47,13 @@ app.innerHTML = `
       <div class="engine-note" id="wind">WIND · FAIR</div>
     </div>
     <div class="mobile-controls" aria-label="Touch controls">
+      <div id="move-zone" aria-label="Drag to move">
+        <div id="stick" class="stick" aria-hidden="true">
+          <span class="stick-thumb"></span>
+        </div>
+      </div>
       <button id="fast" aria-pressed="false">2× speed</button>
-      <button id="stick" class="stick">
-        <span id="travel">Sail</span><span class="stick-thumb"></span>
-      </button>
+      <button id="stop" hidden>Stop</button>
     </div>
     <div class="actions">
       <div id="signal" hidden>
@@ -71,7 +75,9 @@ const stage = element<HTMLDivElement>('.stage');
 const missionLabel = element<HTMLElement>('#mission-label');
 const objective = element<HTMLElement>('#objective');
 const direction = element<HTMLElement>('#direction');
+const experience = element<HTMLElement>('.experience');
 const notice = element<HTMLElement>('#notice');
+const crossingHint = element<HTMLElement>('#shore-hint');
 const clue = element<HTMLElement>('#shore-clue');
 const clueStage = element<HTMLElement>('#clue-stage');
 const clueText = element<HTMLElement>('#clue-text');
@@ -88,8 +94,9 @@ const trimButton = element<HTMLButtonElement>('#trim');
 const breeze = element<HTMLElement>('#breeze');
 const sheet = element<HTMLElement>('#sheet');
 let trimSetting: Trim = 'Auto';
-const stick = element<HTMLButtonElement>('#stick');
-const travel = element<HTMLElement>('#travel');
+const zone = element<HTMLElement>('#move-zone');
+const stick = element<HTMLElement>('#stick');
+const stopButton = element<HTMLButtonElement>('#stop');
 const fast = element<HTMLButtonElement>('#fast');
 const minimapButton = element<HTMLButtonElement>('#minimap');
 const minimap = new Minimap(element<HTMLCanvasElement>('#minimap canvas'), element<HTMLElement>('.minimap-caption'));
@@ -109,6 +116,7 @@ let held = new Set<string>();
 let lookYaw = 0;
 let lookPitch = -0.07;
 let searchTilt = 0;
+let crossing: { start: number; position: THREE.Vector3; rotation: THREE.Quaternion } | null = null;
 let selected: Island | 'home' | null = null;
 let shoreGuide: { island: Island | null; from: Point; legs: Point[] } | null = null;
 let reading: { range: number; trackingCache: boolean; trend: string; until: number } | null = null;
@@ -123,23 +131,23 @@ let chestLocation: Point | null = null;
 let pointer: { id: number; x: number; y: number } | null = null;
 let cruising = false;
 let fastTravel = false;
-const touchControls = new TouchControls(stick, () => !paused && !document.hidden, () => {
-  if (stopCruise()) return;
+const touchControls = new TouchControls(zone, stick, () => !paused && !document.hidden, () => {
   cruising = true;
   updateTravel();
-}, stopCruise);
+});
+stopButton.addEventListener('click', stopCruise);
 
-function stopCruise(): boolean {
-  if (!cruising) return false;
+function stopCruise(): void {
+  if (!cruising) return;
   cruising = false;
   state = { ...state, speed: 0, sailing: false, trim: 0 };
   updateTravel();
-  return true;
 }
 
 function updateTravel(): void {
-  travel.textContent = cruising ? 'Stop' : state.mode === 'sea' ? 'Sail' : 'Walk';
-  stick.classList.toggle('moving', cruising);
+  zone.classList.toggle('at-sea', state.mode === 'sea');
+  stopButton.hidden = !cruising;
+  stick.hidden = cruising;
   fast.setAttribute('aria-pressed', String(fastTravel));
 }
 
@@ -317,6 +325,9 @@ function updateHud(): void {
   bankText.textContent = String(state.bank);
   cargoText.textContent = String(state.cargo);
   const island = currentIsland();
+  const hint = shoreHint(state, movementInput().forward);
+  if (crossingHint.textContent !== hint) crossingHint.textContent = hint;
+  crossingHint.hidden = !hint;
   action.toggleAttribute('data-search', state.mode === 'land');
   trimButton.hidden = state.mode !== 'sea';
   if (state.mode === 'land' && island) {
@@ -356,9 +367,10 @@ function closeOverlay(): void {
   updateTravel();
 }
 
-function resetTouch(): void {
+function resetTouch(keepStick = false): void {
   stopCruise();
-  touchControls.reset();
+  if (keepStick) touchControls.centerAfterCrossing();
+  else touchControls.reset();
   const cameraPointer = pointer;
   pointer = null;
   if (cameraPointer && renderer.domElement.hasPointerCapture(cameraPointer.id))
@@ -405,7 +417,7 @@ function chartPanel(): void {
   const body = document.createElement('div');
   const intro = document.createElement('p');
   intro.className = 'panel-intro';
-  intro.textContent = 'Follow the dashed course past the buoys to the red X. Approach any shore to land. Walk into the sea to leave.';
+  intro.textContent = 'Follow the dashed course past the buoys to the red X. Aim into the beach to land or sail alongside to pass. Wade a few steps out to board.';
   const map = document.createElement('canvas');
   map.width = 640; map.height = 380; map.className = 'chart-map';
   map.setAttribute('aria-label', 'Treasure coast chart showing your boat, islands and harbor.');
@@ -459,8 +471,9 @@ function pausePanel(): void {
   const body = document.createElement('div');
   const controls = document.createElement('p'); controls.className = 'panel-intro';
   controls.textContent = touchMode
-    ? 'Tap Sail or Walk to go, then Stop to brake. Tap 2× speed to toggle fast travel. Swipe the scene to steer or look around. For fine control or reverse, drag the movement button and release to stop. Sail into an island to land; walk into the sea to leave.'
-    : 'Hold W/S or up/down to move, A/D or left/right to turn. Hold Shift for precision. Release to stop. Press E to dig, bank or open Harbor. Sail into any island to land; walk into the sea to leave.';
+    ? 'Drag from the lower left to move. Drag farther for speed, pull back to reverse, or release to stop. Swipe the scene to steer or look around. At sea, slide up to Cruise and release. Tap Stop or start a new drag to take over. Tap 2× speed for fast travel. Ashore, drag sideways to sidestep. Center or release the stick after landing or boarding.'
+    : 'Hold W/S or up/down to move, A/D or left/right to turn. Hold Shift for precision. Release to stop. Press E to dig, bank or open Harbor. Release and press again after landing or boarding.';
+  controls.textContent += ' Aim into the beach to land. Follow the star to the landmark. Wade out to board or turn back to stay ashore.';
   controls.textContent += ' Wind is shown by where it blows from. Tap the trim button or press T to cycle Auto, Close, Reach and Run. Match the suggested trim to outrun Auto. Steer across headwinds and compensate for currents.';
   const choices = document.createElement('div'); choices.className = 'panel-choices';
   choices.append(button(state.muted ? 'Sound · off' : 'Sound · on', () => {
@@ -510,7 +523,10 @@ action.addEventListener('click', () => {
   } else if (action.textContent === 'Harbor') harborPanel();
   else if (action.textContent === 'Bank') apply(bankHaul(state));
 });
-stick.addEventListener('pointerdown', () => { if (state.mode === 'land') chestUntil = 0; });
+zone.addEventListener('pointerdown', () => {
+  stopCruise();
+  if (state.mode === 'land') chestUntil = 0;
+});
 
 for (const control of app.querySelectorAll<HTMLButtonElement>('[data-hold]')) {
   const key = control.dataset.hold!;
@@ -583,7 +599,7 @@ function movementInput() {
   const movement = (held.has('forward') || keys.has('w') || keys.has('arrowup') ? 1 : 0) -
     (held.has('back') || keys.has('s') || keys.has('arrowdown') ? 1 : 0);
   return {
-    turn: THREE.MathUtils.clamp(turning * scale + touchControls.x, -1, 1),
+    turn: THREE.MathUtils.clamp(turning * scale + (state.mode === 'sea' ? touchControls.x : 0), -1, 1),
     forward: cruising ? 1 : THREE.MathUtils.clamp(movement * scale - touchControls.y, -1, 1),
   };
 }
@@ -593,13 +609,16 @@ function moveOnLand(dt: number, turn: number, forward: number): void {
   if (!island) return;
   lookYaw += turn * dt * 1.6;
   const previous = state;
-  const speed = (state.landmarkReached ? 2.8 : 4.5) * (fastTravel ? 2 : 1);
-  state = walkStep(state, { x: Math.sin(lookYaw) * forward * dt * speed,
-    z: -Math.cos(lookYaw) * forward * dt * speed });
-  if (cruising && shoreSearch(state, island)?.ready && !shoreSearch(previous, island)?.ready) stopCruise();
+  const speed = shoreDistance(island, state.position) >= 0 ? 2 :
+    (state.landmarkReached ? 2.8 : 4.5) * (fastTravel ? 2 : 1);
+  const side = touchControls.x;
+  const step = dt * speed / Math.max(1, Math.hypot(forward, side));
+  state = walkStep(state, {
+    x: (Math.sin(lookYaw) * forward + Math.cos(lookYaw) * side) * step,
+    z: (-Math.cos(lookYaw) * forward + Math.sin(lookYaw) * side) * step,
+  });
   if (distance(previous.position, state.position) > 0) digMiss = '';
   if (!previous.landmarkReached && state.landmarkReached) {
-    stopCruise();
     audio.sound(520);
     persist();
   }
@@ -618,12 +637,14 @@ function updateCamera(dt = 0): void {
     const length = Math.hypot(dx, dz);
     if (length < 0.1) { dx = Math.sin(lookYaw); dz = -Math.cos(lookYaw); }
     else { dx /= length; dz /= length; }
-    const cameraX = chestLocation.x - dx * 5;
-    const cameraZ = chestLocation.z - dz * 5;
+    world.chest.rotation.y = Math.atan2(-dx, -dz) - .32;
+    const back = Math.max(3.6, 1.72 / world.camera.aspect);
+    const cameraX = chestLocation.x - dx * back;
+    const cameraZ = chestLocation.z - dz * back;
     const chestGround = world.groundHeight(chestLocation.x, chestLocation.z);
     const cameraGround = world.groundHeight(cameraX, cameraZ);
-    world.camera.position.set(cameraX, Math.max(cameraGround, chestGround) + 3.2, cameraZ);
-    world.camera.lookAt(chestLocation.x, chestGround + 0.6, chestLocation.z);
+    world.camera.position.set(cameraX, Math.max(cameraGround, chestGround) + 2.65, cameraZ);
+    world.camera.lookAt(chestLocation.x, chestGround + .94, chestLocation.z);
   } else if (state.mode === 'sea') {
     const distanceToShore = Math.min(...ISLANDS.map(island =>
       distance(state.position, island) < 40 ? shoreDistance(island, state.position) : 40));
@@ -642,15 +663,24 @@ function updateCamera(dt = 0): void {
     world.camera.lookAt(state.position.x + Math.sin(heading) * ahead, 2,
       state.position.z - Math.cos(heading) * ahead);
   } else {
-    const eye = world.groundHeight(state.position.x, state.position.z) + 1.75;
+    const island = currentIsland();
+    const depth = island ? THREE.MathUtils.clamp(shoreDistance(island, state.position), 0, 2) : 0;
+    const eye = world.groundHeight(state.position.x, state.position.z) + 1.75 - depth * .22;
     const pitch = Math.max(-1.4, lookPitch - searchTilt);
     world.camera.position.set(state.position.x, eye, state.position.z);
     world.camera.lookAt(state.position.x + Math.sin(lookYaw) * 20,
       eye + Math.tan(pitch) * 20, state.position.z - Math.cos(lookYaw) * 20);
   }
-  world.chest.visible = Boolean(chestLocation && elapsed < chestUntil);
-  if (chestLocation) {
-    const rise = Math.min(1, Math.max(0, (elapsed - chestStart) * 2));
+  if (crossing) {
+    const t = state.reducedMotion ? 1 : THREE.MathUtils.smoothstep(elapsed - crossing.start, 0, .75);
+    world.camera.position.lerp(crossing.position, 1 - t);
+    world.camera.quaternion.slerp(crossing.rotation, 1 - t);
+    if (t === 1) crossing = null;
+  }
+  world.chest.visible = Boolean(reveal);
+  experience.classList.toggle('revealing', world.chest.visible);
+  if (reveal && chestLocation) {
+    const rise = state.reducedMotion ? 1 : THREE.MathUtils.smoothstep(elapsed - chestStart, 0, .5);
     world.chest.position.set(chestLocation.x, world.groundHeight(chestLocation.x, chestLocation.z) - 0.7 + rise * 0.7, chestLocation.z);
   }
 }
@@ -674,19 +704,16 @@ function frame(now: number): void {
     } else moveOnLand(dt, turn, forward);
     if (state.mode !== priorMode) {
       fastTravel = false;
-      resetTouch();
+      resetTouch(true);
+      crossing = { start: elapsed, position: world.camera.position.clone(), rotation: world.camera.quaternion.clone() };
       updateTravel();
+      lookYaw = state.heading;
       if (state.mode === 'land') {
-        const island = currentIsland();
-        lookYaw = island && shoreSearch(state, island)
-          ? Math.atan2(island.landmarkX - state.position.x, state.position.z - island.landmarkZ)
-          : state.heading;
         lookPitch = -.07;
         if (selected && selected !== 'home' && selected.id === state.island) selected = null;
         notice.classList.remove('visible');
       } else {
-        lookYaw = state.heading;
-        announce(touchMode ? 'Back aboard. Tap Sail to go.' : 'Back aboard. Hold to sail.');
+        announce(touchMode ? 'Back aboard. Drag up on the left to sail.' : 'Back aboard. Hold to sail.');
       }
       persist();
     }

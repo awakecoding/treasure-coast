@@ -1,7 +1,23 @@
 import { HOME, ISLANDS, LANDMARK_RADIUS, SEA, distance, landmarkAt, shoreTarget, type GameState, type Island, type Point } from './simulation';
-import { nearestShorePoint, shoreDistance, shorePoint } from './shoreline';
+import { nearestShorePoint, shoreContact, shoreDistance, shorePoint } from './shoreline';
 
 const HULL_CLEARANCE = 6.2;
+const APPROACH_DISTANCE = 12;
+const BOARD_DISTANCE = 2.4;
+
+function aimedAtBeach(contact: ReturnType<typeof shoreContact>, heading: number, throttle: number): boolean {
+  const inward = Math.cos(heading) * contact.nz - Math.sin(heading) * contact.nx;
+  return Math.sign(throttle) * inward > .45;
+}
+
+export function shoreHint(state: GameState, throttle: number): string {
+  const island = ISLANDS.find(item => nearIsland(state.position, item));
+  if (!island) return '';
+  const contact = shoreContact(island, state.position);
+  if (state.mode === 'land') return contact.distance >= 0 ? 'Keep walking out to board' : '';
+  return contact.distance < APPROACH_DISTANCE && aimedAtBeach(contact, state.heading, throttle)
+    ? 'Keep sailing toward shore to land' : '';
+}
 export function edgeWarning(p: Point): string {
   const vertical = p.z <= SEA.north + 12 ? 'south' : p.z >= SEA.south - 12 ? 'north' : '';
   const horizontal = p.x <= SEA.west + 12 ? 'east' : p.x >= SEA.east - 12 ? 'west' : '';
@@ -60,7 +76,7 @@ export function plotCourse(from: Point, destination: Island | null): Point[] {
   }
   throw new Error('No navigable route through the coastal chart');
 }
-const nearIsland = (point: Point, island: Point) => Math.hypot(point.x - island.x, point.z - island.z) < 32;
+const nearIsland = (point: Point, island: Point) => Math.hypot(point.x - island.x, point.z - island.z) < 36;
 
 export const TRIMS = ['Auto', 'Close', 'Reach', 'Run'] as const;
 export type Trim = typeof TRIMS[number];
@@ -105,7 +121,10 @@ export function sailingStep(state: GameState, dt: number, turn: number, throttle
   const heading = Math.atan2(Math.sin(start.heading + turn * delta * 1.6), Math.cos(start.heading + turn * delta * 1.6));
   const plan = sailPlan(start.position, heading, time, setting);
   const topSpeed = throttle < 0 ? 3.5 : (8 + start.sailUpgrade * 2) * plan.drive * (fast ? 2 : 1);
-  const target = Math.max(-1, Math.min(1, throttle)) * topSpeed;
+  const coast = ISLANDS.find(island => nearIsland(start.position, island));
+  const gap = coast ? shoreDistance(coast, start.position) : Infinity;
+  const limit = 4 + Math.max(0, gap - HULL_CLEARANCE) * 1.5;
+  const target = Math.max(-1, Math.min(1, throttle)) * Math.min(topSpeed, limit);
   let speed = start.speed + (target - start.speed) * (1 - Math.exp(-delta * (target ? 2.4 : 5)));
   if (Math.abs(speed) < .02 && !target) speed = 0;
   // Model a tidal set only under way: releasing the helm still brings the boat to rest.
@@ -115,16 +134,30 @@ export function sailingStep(state: GameState, dt: number, turn: number, throttle
   const x = start.position.x + (Math.sin(heading) * speed + east) * delta;
   const z = start.position.z - (Math.cos(heading) * speed + north) * delta;
   const end = { x: Math.max(SEA.west, Math.min(SEA.east, x)), z: Math.max(SEA.north, Math.min(SEA.south, z)) };
-  for (const point of segmentPoints(start.position, end)) {
-    const island = ISLANDS.find(item => nearIsland(point, item) && shoreDistance(item, point) <= HULL_CLEARANCE);
-    if (island) {
-      const boat = shorePoint(island, point, HULL_CLEARANCE + .1);
-      const position = shorePoint(island, point, -2.0);
+  const path = segmentPoints(start.position, end);
+  let slideX = 0, slideZ = 0;
+  for (const point of path) {
+    point.x += slideX;
+    point.z += slideZ;
+    const island = ISLANDS.find(item => nearIsland(point, item));
+    if (!island) continue;
+    const contact = shoreContact(island, point);
+    if (contact.distance > HULL_CLEARANCE) continue;
+    if (speed * throttle > 0 && aimedAtBeach(contact, heading, throttle)) {
+      const boat = { x: point.x + contact.nx * (HULL_CLEARANCE + .1 - contact.distance),
+        z: point.z + contact.nz * (HULL_CLEARANCE + .1 - contact.distance) };
+      const beach = { x: point.x - contact.nx * contact.distance, z: point.z - contact.nz * contact.distance };
+      const position = shorePoint(island, beach, -2);
       const walkingHeading = speed < 0 ? Math.atan2(-Math.sin(heading), -Math.cos(heading)) : heading;
       return { ...start, heading: walkingHeading, mode: 'land', island: island.id, position, boat, speed: 0, sailing: false, trim: 0 };
     }
+    // Remove only the inward part of the sweep, keeping motion along the beach.
+    slideX += contact.nx * (HULL_CLEARANCE + .01 - contact.distance);
+    slideZ += contact.nz * (HULL_CLEARANCE + .01 - contact.distance);
   }
-  if (x !== end.x || z !== end.z) {
+  end.x += slideX;
+  end.z += slideZ;
+  if (x < SEA.west || x > SEA.east || z < SEA.north || z > SEA.south) {
     const blocked = (x !== end.x && start.position.x === end.x) || (z !== end.z && start.position.z === end.z);
     const position = blocked ? start.position : end;
     return { ...start, heading, position, boat: position, speed: 0, sailing: false, trim: 0 };
@@ -141,7 +174,7 @@ export function walkStep(state: GameState, delta: Point): GameState {
   const landmark = landmarkAt(island);
   let reached = state.landmarkReached ?? false;
   for (const point of segmentPoints(state.position, end)) {
-    if (shoreDistance(island, point) >= -.35) {
+    if (shoreDistance(island, point) >= BOARD_DISTANCE) {
       const position = shorePoint(island, point, HULL_CLEARANCE + .1);
       const heading = Math.atan2(position.x - island.x, -(position.z - island.z));
       return { ...state, mode: 'sea', island: null, landmarkReached: false, position, boat: position, heading,
@@ -149,5 +182,6 @@ export function walkStep(state: GameState, delta: Point): GameState {
     }
     if (!reached && distance(point, landmark) <= LANDMARK_RADIUS && shoreTarget(state, island)) reached = true;
   }
-  return { ...state, position: end, landmarkReached: reached };
+  const boat = shoreDistance(island, end) >= 0 ? shorePoint(island, end, HULL_CLEARANCE + .1) : state.boat;
+  return { ...state, position: end, boat, landmarkReached: reached };
 }

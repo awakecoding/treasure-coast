@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { bankHaul, boatTier, cacheAt, dig, ISLANDS, landmarkAt, newGame, replay, rescue, shoreSearch, upgradeSails, VAULT } from './simulation';
-import { edgeWarning, plotCourse, resolveSeaPosition, sailPlan, sailingStep, walkStep } from './sailing';
-import { nearestShorePoint, shoreDistance, shorePoint, shoreRadius, terrainHeight } from './shoreline';
+import { edgeWarning, plotCourse, resolveSeaPosition, sailPlan, sailingStep, shoreHint, walkStep } from './sailing';
+import { nearestShorePoint, shoreContact, shoreDistance, shorePoint, shoreRadius, terrainHeight } from './shoreline';
 import { waveHeight } from './waves';
 
 describe('expedition rules', () => {
@@ -55,14 +55,47 @@ describe('expedition rules', () => {
       }
       expect(shoreDistance(island, landed.position)).toBeLessThan(-1.7);
       expect(shoreDistance(island, landed.position)).toBeGreaterThan(-2.2);
-      const left = walkStep(landed, { x: direction.x * 4, z: direction.z * 4 });
+      const left = walkStep(landed, { x: direction.x * 7, z: direction.z * 7 });
       expect(left.mode).toBe('sea');
       expect(shoreDistance(island, left.position)).toBeGreaterThan(6.18);
-      expect(Math.hypot(left.position.x - (landed.position.x + direction.x * 4),
-        left.position.z - (landed.position.z + direction.z * 4))).toBeLessThan(9);
+      expect(Math.hypot(left.position.x - (landed.position.x + direction.x * 7),
+        left.position.z - (landed.position.z + direction.z * 7))).toBeLessThan(9);
       expect(sailingStep(left, .1, 0, 0).mode).toBe('sea');
       expect(sailingStep(left, .5, 0, -1).mode).toBe('land');
     }
+  });
+  it('slows near shore and glides past a beach unless driven into it', () => {
+    const island = ISLANDS[0];
+    const position = shorePoint(island, newGame().position, 6.3);
+    const { nx, nz } = shoreContact(island, position);
+    const heading = Math.atan2(-nx, nz);
+    const approach = { ...newGame(), position, boat: position, heading, speed: 6 };
+    expect(shoreHint(approach, 1)).toMatch(/to land/);
+    expect(sailingStep(approach, .1, 0, 1).heading).toBeCloseTo(heading);
+    expect(sailingStep(approach, .1, 0, 0).mode).toBe('sea');
+    const passing = { ...approach, heading: heading + Math.PI / 2 - .2 };
+    expect(shoreHint(passing, 1)).toBe('');
+    const glide = sailingStep(passing, .3, 0, 1, 0, 'Auto', true);
+    expect(glide.mode).toBe('sea');
+    expect(glide.speed).toBeLessThan(6);
+    expect(shoreDistance(island, glide.position)).toBeGreaterThanOrEqual(6.2);
+    expect(Math.hypot(glide.position.x - position.x, glide.position.z - position.z)).toBeGreaterThan(1);
+  });
+  it('lets the player wade back to shore before boarding', () => {
+    const island = ISLANDS[0];
+    const position = shorePoint(island, newGame().position, -1);
+    const beach = { ...newGame(), position, mode: 'land' as const, island: island.id, landmarkReached: true };
+    const wading = walkStep(beach, { x: 0, z: 2 });
+    expect(wading.mode).toBe('land');
+    expect(shoreHint(wading, 0)).toMatch(/to board/);
+    expect(wading.boat.z).toBeLessThan(beach.boat.z);
+    const back = walkStep(wading, { x: 0, z: -2 });
+    expect(shoreHint(back, 0)).toBe('');
+    expect(back.landmarkReached).toBe(true);
+    const aboard = walkStep(wading, { x: 0, z: 3 });
+    expect(aboard.mode).toBe('sea');
+    expect(aboard.landmarkReached).toBe(false);
+    expect(sailingStep(aboard, .5, 0, 1).position.z).toBeGreaterThan(aboard.position.z);
   });
   it('matches terrain waterline and resolves old saves inside an island without losing progress', () => {
     const island = ISLANDS[0];

@@ -200,6 +200,7 @@ try {
     const stick = await page.locator('#stick').boundingBox();
     const point = { id: 1, x: stick.x + stick.width * .72, y: stick.y + stick.height * .25 };
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, y: point.y - 32 }] });
     await page.waitForTimeout(500);
     await visibility(page, true);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
@@ -210,9 +211,17 @@ try {
     await stopped(page);
     await seedLand(page);
     await layout(page);
-    assert.equal(await page.locator('.minimap-caption').textContent(), 'B Boat · H Harbor');
+    assert.equal(await page.locator('.minimap-caption').textContent(), '★ Landmark · B Boat');
     await capture(page, `shore-${name}.png`);
     if (name === 'portrait') {
+      const before = await nav(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, x: point.x + 40 }] });
+      await page.waitForFunction(x => JSON.parse(document.querySelector('.world').dataset.navigation).x > x + .5, before.x);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const after = await nav(page);
+      assert.equal(after.heading, before.heading, 'sidestepping keeps the camera facing forward');
+      assert.equal(after.z, before.z, 'sidestepping does not walk forward');
       for (const [width, height] of [[844, 390], [568, 320], [480, 320], [320, 480], [320, 568], [640, 545]]) {
         await page.setViewportSize({ width, height });
         await layout(page);
