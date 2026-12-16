@@ -1,0 +1,91 @@
+# Treasure Coast
+
+Sail toward any island to land automatically, then follow the landmark clue
+on foot. Walk into the water to leave from that shore. Dig where the signal
+is strongest. Carry the finds home to bank them and buy upgrades. The southern
+storm wears down the hull while underway; ordinary landings cause no damage. A harbor
+tow is always available from Pause, at the cost of half the unbanked haul.
+Three map fragments reveal the hidden vault. Bank the vault haul to replay
+while keeping your bank and upgrades.
+
+## Play
+
+For development, install Node.js 22, then run from the project root:
+
+```powershell
+npm ci
+npm run dev
+```
+
+Open the local address printed by Vite (normally `http://127.0.0.1:5173/`).
+For a standalone static build, run:
+
+```powershell
+npm run build
+python -m http.server 4319 --bind 127.0.0.1 --directory dist
+```
+
+Open `http://127.0.0.1:4319/`. If that port is in use, choose another port.
+HTTP is required; do not open the file directly.
+No account or network service is needed after loading. The `dist` contents
+can also be hosted at a GitHub Pages project subpath such as
+`/treasure-coast/`; no publication is performed by this project.
+
+- **Touch:** hold the thumb stick forward or back to move, and left or right
+  to turn. Release it to stop. Drag the scene to look around ashore.
+- **Keyboard:** hold W/S or the up/down arrows to move, A/D or left/right
+  arrows to turn, and release to stop. Escape opens Pause. The visible arrows
+  also work with a mouse or pointer.
+- Sailing into any shore lands automatically. Walk into the water to return
+  to the boat. Use Dig ashore and Bank or Harbor near the home harbor.
+- Use Chart for bearings and Pause for sound, reduced motion and harbor tow.
+  Settings and the voyage are saved in browser-local storage when available.
+- The north-up minimap stays visible while sailing and walking. Its shoreline
+  shapes match the islands; H marks harbor and B your moored boat. Edge markers
+  give bearings (T/S/L for the islands) without revealing buried caches. Select
+  the minimap to open Chart.
+- Clicking outside a desktop browser releases steering and camera drag without
+  pausing the visible world. Hidden tabs save and suspend without advancing time;
+  desktop play returns without a pause dialog. Mobile backgrounding retains its
+  safety pause. Pause and Chart always suspend play until explicitly closed.
+
+  Existing saves continue to use their original local database name. Browser
+  storage is tied to its origin, so a future GitHub Pages site will not
+  automatically receive saves from localhost.
+
+If a save is damaged the game attempts its last good backup. If neither copy
+is readable, the original is left untouched until you explicitly reset it in
+Pause. Browser settings or private mode can prevent persistence.
+
+## Build
+
+With Node.js 22 installed, run `npm ci`, then `npm run build`. The deployable
+site is in `dist`. Run `npm test` for the deterministic expedition rules.
+The `?quality=low` URL option reduces rendering cost; `?quality=high`
+disables the automatic quality fallback. Actual device performance varies.
+The sea uses six shared directional wave modes with sharper crests, wind-ripple
+normals and shape-driven foam/glints. The boat samples the same wave field.
+This is a WebGL approximation, not an FFT ocean or fluid simulation.
+
+See `CREDITS.md` and the generated `dist\licenses\` directory for asset provenance
+and dependency license information.
+The name and other release rights should be reviewed before any public release.
+
+## Browser checks
+
+The headless checks use an installed Google Chrome, or the executable specified
+by `CHROME_PATH`. They use isolated browser contexts, never your normal profile.
+After building, start `python scripts\static-server.py` in one terminal; it
+serves `dist` on port 4320, at both `/` and `/treasure-coast/`. In another terminal:
+
+```powershell
+node scripts\static-smoke.mjs
+node scripts\desktop-smoke.mjs
+node scripts\touch-tablet-smoke.mjs
+node scripts\save-navigation-smoke.mjs
+node scripts\exploration-ui-smoke.mjs
+```
+
+`TEST_ORIGIN` overrides the origin for the static/exploration checks; `TEST_URL`
+overrides the complete URL for the desktop, tablet and save checks. Captures
+are written under the ignored `test-artifacts` directory.

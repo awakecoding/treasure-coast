@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest';
+import { bankHaul, cacheAt, dig, ISLANDS, newGame, replay, rescue, upgrade, VAULT } from './simulation';
+import { resolveSeaPosition, sailingStep, walkStep } from './sailing';
+import { nearestShorePoint, shoreDistance, shorePoint, shoreRadius, terrainHeight } from './shoreline';
+import { waveHeight } from './waves';
+
+describe('expedition rules', () => {
+  it('sweeps fast approaches onto every island from all sides and leaves at the actual exit', () => {
+    for (const island of ISLANDS) for (let i = 0; i < 64; i++) {
+      const angle = i * Math.PI / 32;
+      const direction = { x: Math.cos(angle), z: Math.sin(angle) };
+      const origin = { x: island.x + direction.x * 40, z: island.z + direction.z * 40 };
+      const position = shorePoint(island, origin, 9.5);
+      const heading = Math.atan2(-direction.x, direction.z);
+      const landed = sailingStep({ ...newGame(), position, boat: position, heading, speed: 12 }, 1, 0, 1);
+      expect(landed.mode).toBe('land');
+      expect(landed.island).toBe(island.id);
+      expect(shoreDistance(island, landed.boat)).toBeGreaterThan(6.18);
+      for (let j = 0; j < 16; j++) {
+        const hullAngle = j * Math.PI / 8;
+        expect(shoreDistance(island, { x: landed.boat.x + Math.cos(hullAngle) * 5,
+          z: landed.boat.z + Math.sin(hullAngle) * 5 })).toBeGreaterThan(1.0);
+      }
+      expect(shoreDistance(island, landed.position)).toBeLessThan(-1.7);
+      expect(shoreDistance(island, landed.position)).toBeGreaterThan(-2.2);
+      const left = walkStep(landed, { x: direction.x * 4, z: direction.z * 4 });
+      expect(left.mode).toBe('sea');
+      expect(shoreDistance(island, left.position)).toBeGreaterThan(6.18);
+      expect(Math.hypot(left.position.x - (landed.position.x + direction.x * 4),
+        left.position.z - (landed.position.z + direction.z * 4))).toBeLessThan(9);
+      expect(sailingStep(left, .1, 0, 0).mode).toBe('sea');
+      expect(sailingStep(left, .5, 0, -1).mode).toBe('land');
+    }
+  });
+  it('matches terrain waterline and resolves old saves inside an island without losing progress', () => {
+    const island = ISLANDS[0];
+    for (let i = 0; i < 24; i++) {
+      const angle = i * Math.PI / 12;
+      const radius = shoreRadius(island, angle);
+      expect(terrainHeight(Math.cos(angle) * radius, Math.sin(angle) * radius, 1)).toBeCloseTo(0, 3);
+    }
+    const old = { ...newGame(), position: { ...island }, boat: { ...island }, hull: 81, cargo: 80, found: ['rocks' as const] };
+    const safe = resolveSeaPosition(old);
+    expect(shoreDistance(island, safe.position)).toBeGreaterThan(6.18);
+    expect([safe.hull, safe.cargo, safe.found]).toEqual([81, 80, ['rocks']]);
+  });
+  it('catches a long grazing sweep even when both endpoints are offshore', () => {
+    const island = ISLANDS[0];
+    const z = island.z + shoreRadius(island, Math.PI / 2) + 6.05;
+    const position = { x: island.x - 30, z };
+    expect(shoreDistance(island, position)).toBeGreaterThan(6.2);
+    expect(shoreDistance(island, { x: island.x + 40, z })).toBeGreaterThan(6.2);
+    const result = sailingStep({ ...newGame(), position, boat: position, heading: Math.PI / 2, speed: 800 }, 1, 0, 1);
+    expect(result.mode).toBe('land');
+    expect(result.position.z).toBeGreaterThan(island.z);
+  });
+  it('points distant guidance to the nearest shore instead of the marked beach', () => {
+    const island = ISLANDS[0];
+    const from = { x: -65, z: -230 };
+    const target = nearestShorePoint(island, from);
+    expect(Math.abs(shoreDistance(island, target))).toBeLessThan(.01);
+    expect(Math.hypot(target.x - from.x, target.z - from.z)).toBeLessThan(
+      Math.hypot(island.beach.x - from.x, island.beach.z - from.z) - 15);
+  });
+  it('uses hold-to-move with damping, turns while stopped, and reverses without wind drift', () => {
+    const start = newGame();
+    const turned = sailingStep(start, .5, 1, 0);
+    expect(turned.heading).toBeCloseTo(.8);
+    expect(turned.position).toEqual(start.position);
+    let moving = sailingStep(start, .5, 0, 1);
+    expect(moving.position.z).toBeLessThan(start.position.z);
+    for (let i = 0; i < 30; i++) moving = sailingStep(moving, .1, 0, 0);
+    expect(moving.speed).toBe(0);
+    const stopped = sailingStep(moving, 1, 0, 0);
+    expect(stopped.position).toEqual(moving.position);
+    expect(sailingStep(start, .5, 0, -1).position.z).toBeGreaterThan(start.position.z);
+  });
+  it('preserves southern storm wear without damaging the hull on landing', () => {
+    const storm = { ...newGame(), position: { x: 0, z: -175 }, boat: { x: 0, z: -175 }, speed: 5, hull: 81 };
+    expect(sailingStep(storm, 1, 0, 1).hull).toBeLessThan(81);
+    const island = ISLANDS[0], position = shorePoint(island, { x: 0, z: 40 }, 9.5);
+    const landed = sailingStep({ ...newGame(), position, boat: position, speed: 12, hull: 81 }, 1, 0, 1);
+    expect(landed.mode).toBe('land');
+    expect(landed.hull).toBe(81);
+  });
+  it('moves a coherent wave field with time and damps it near shore', () => {
+    const first = waveHeight(40, 35, 1);
+    expect(waveHeight(40, 35, 2)).not.toBeCloseTo(first, 4);
+    expect(Math.abs(waveHeight(40, 35, 1) - waveHeight(40.001, 35, 1))).toBeLessThan(.001);
+    let shoreEnergy = 0, seaEnergy = 0;
+    for (let i = 0; i < 1000; i++) {
+      shoreEnergy += waveHeight(0, -5, i * .2) ** 2;
+      seaEnergy += waveHeight(80, 35, i * .2) ** 2;
+      expect(Math.abs(waveHeight(80, 35, i * .2))).toBeLessThan(1.3);
+    }
+    expect(Math.sqrt(shoreEnergy / seaEnergy)).toBeGreaterThan(.25);
+    expect(Math.sqrt(shoreEnergy / seaEnergy)).toBeLessThan(.45);
+  });
+  it('requires an accurate shore dig and reveals the vault only after all three caches', () => {
+    let state = newGame();
+    expect(dig(state).success).toBe(false);
+    for (const island of ISLANDS) {
+      state = { ...state, mode: 'land', island: island.id, position: { ...island.beach } };
+      expect(dig(state).success).toBe(false);
+      state = dig({ ...state, position: cacheAt(island) }).state;
+    }
+    expect(state.cargo).toBe(470);
+    expect(state.found).toHaveLength(3);
+    state = dig({ ...state, island: 'cove', position: VAULT }).state;
+    expect(state.vaultFound).toBe(true);
+    expect(state.cargo).toBe(970);
+    expect(dig(state).success).toBe(false);
+  });
+  it('banks and upgrades only at harbor and preserves upgrades on replay', () => {
+    let state = { ...newGame(), cargo: 200 };
+    expect(bankHaul({ ...state, position: { x: 80, z: 0 } }).success).toBe(false);
+    state = bankHaul(state).state;
+    expect([state.bank, state.cargo]).toEqual([200, 0]);
+    state = upgrade(state, 'sail').state;
+    expect([state.bank, state.sailUpgrade]).toEqual([100, 1]);
+    expect(upgrade(state, 'sail').success).toBe(false);
+    expect(replay(state).success).toBe(false);
+    state = replay({ ...state, vaultFound: true }).state;
+    expect([state.bank, state.sailUpgrade, state.voyage]).toEqual([100, 1, 2]);
+  });
+  it('offers a rescue without losing banked coins', () => {
+    const state = { ...newGame(), hull: 70, cargo: 80, bank: 90 };
+    const recovered = rescue(state).state;
+    expect([recovered.cargo, recovered.bank, recovered.hull]).toEqual([40, 90, 100]);
+    expect(recovered.position).toEqual({ x: 0, z: 32 });
+  });
+});
