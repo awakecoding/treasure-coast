@@ -18,7 +18,9 @@ function validSave(value: unknown): value is GameState {
       !Array.isArray(s.found) || !s.found.every(id => ids.includes(id)) || new Set(s.found).size !== s.found.length ||
       typeof s.vaultFound !== 'boolean' || (s.vaultFound && s.found.length !== 3) ||
       typeof s.muted !== 'boolean' || typeof s.reducedMotion !== 'boolean') return false;
-  if ((s.mode === 'sea' && s.island !== null) || (s.mode === 'land' && !ids.includes(String(s.island)))) return false;
+  if (s.landmarkReached !== undefined && typeof s.landmarkReached !== 'boolean') return false;
+  if ((s.mode === 'sea' && (s.island !== null || s.landmarkReached)) ||
+      (s.mode === 'land' && !ids.includes(String(s.island)))) return false;
   for (const key of ['cargo', 'bank', 'sailUpgrade', 'hullUpgrade', 'voyage', 'hull']) {
     if (typeof s[key] !== 'number' || !Number.isFinite(s[key]) || (s[key] as number) < 0) return false;
   }

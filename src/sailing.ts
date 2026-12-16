@@ -1,4 +1,4 @@
-import { ISLANDS, type GameState, type Point } from './simulation';
+import { ISLANDS, LANDMARK_RADIUS, distance, landmarkAt, shoreTarget, type GameState, type Point } from './simulation';
 import { shoreDistance, shorePoint } from './shoreline';
 
 const HULL_CLEARANCE = 6.2;
@@ -77,13 +77,16 @@ export function walkStep(state: GameState, delta: Point): GameState {
   const island = ISLANDS.find(item => item.id === state.island);
   if (!island) return state;
   const end = { x: state.position.x + delta.x, z: state.position.z + delta.z };
+  const landmark = landmarkAt(island);
+  let reached = state.landmarkReached ?? false;
   for (const point of segmentPoints(state.position, end)) {
     if (shoreDistance(island, point) >= -.35) {
       const position = shorePoint(island, point, HULL_CLEARANCE + .1);
       const heading = Math.atan2(position.x - island.x, -(position.z - island.z));
-      return { ...state, mode: 'sea', island: null, position, boat: position, heading,
+      return { ...state, mode: 'sea', island: null, landmarkReached: false, position, boat: position, heading,
         speed: 0, sailing: false, trim: 0 };
     }
+    if (!reached && distance(point, landmark) <= LANDMARK_RADIUS && shoreTarget(state, island)) reached = true;
   }
-  return { ...state, position: end };
+  return { ...state, position: end, landmarkReached: reached };
 }

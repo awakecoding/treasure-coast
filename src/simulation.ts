@@ -9,17 +9,22 @@ export type Island = {
   beach: Point;
   landmarkX: number;
   landmarkZ: number;
+  landmark: string;
+  hint: string;
   clue: string;
   value: number;
 };
 
 export const ISLANDS: Island[] = [
   { id: 'cove', name: 'Twin Palm Cove', x: 0, z: -5, beach: { x: 0, z: 12 }, landmarkX: -4, landmarkZ: -1,
-    clue: 'From the twin palms, walk five paces east. Dig where the sand catches the evening light.', value: 80 },
+    landmark: 'twin palms', hint: 'Walk between the two leaning palms with red bands.',
+    clue: 'Five paces east of the palms, the sand glints gold in the evening light.', value: 80 },
   { id: 'rocks', name: 'Split Rock Key', x: 65, z: -125, beach: { x: 65, z: -108 }, landmarkX: 61, landmarkZ: -122,
-    clue: 'Find the split rock. The old captain buried a chest five paces east of it.', value: 150 },
+    landmark: 'split rock', hint: 'Look for two tall stones. Walk into the gap between them.',
+    clue: 'Walk five paces east of the gap. Dig where gold flecks shine in the sand.', value: 150 },
   { id: 'mast', name: 'Last Mast Island', x: -55, z: -230, beach: { x: -55, z: -213 }, landmarkX: -59, landmarkZ: -227,
-    clue: 'From the old mast, walk five paces east. Listen for the strongest signal.', value: 240 },
+    landmark: 'old mast', hint: 'Look for a wooden crossbar and a hanging rope. Walk to the foot of the mast.',
+    clue: 'Five paces east of the mast, look for a glint of gold in the sand.', value: 240 },
 ];
 
 export const HOME: Point = { x: 0, z: 32 };
@@ -39,6 +44,7 @@ export interface GameState {
   sailing: boolean;
   trim: number;
   island: IslandId | null;
+  landmarkReached?: boolean;
   hull: number;
   cargo: number;
   bank: number;
@@ -69,6 +75,25 @@ export function shoreTarget(state: GameState, island: Island): Point | null {
   return null;
 }
 
+export const landmarkAt = (island: Island): Point => ({ x: island.landmarkX, z: island.landmarkZ });
+export const LANDMARK_RADIUS = 2;
+const SEARCH_RADIUS = 2.9;
+const DIG_RADIUS = 1.55;
+
+export function shoreSearch(state: GameState, island: Island) {
+  const target = shoreTarget(state, island);
+  if (!target || state.mode !== 'land' || state.island !== island.id) return null;
+  const landmark = landmarkAt(island);
+  const range = distance(state.position, state.landmarkReached ? target : landmark);
+  const inArea = !!state.landmarkReached && range <= SEARCH_RADIUS;
+  const vault = state.found.includes(island.id);
+  // Measure displacement along the clue axis: detours and backtracking aren't extra paces.
+  const offset = Math.round(vault ? landmark.z - state.position.z : state.position.x - landmark.x);
+  const direction = vault ? (offset < 0 ? 'south' : 'north') : (offset < 0 ? 'west' : 'east');
+  const paces = `${Math.abs(offset)} ${Math.abs(offset) === 1 ? 'pace' : 'paces'} ${direction}`;
+  return { target, range, inArea, vault, paces };
+}
+
 export type Result = { state: GameState; message: string; success: boolean; treasure?: Point };
 const fail = (state: GameState, message: string): Result => ({ state, message, success: false });
 
@@ -76,15 +101,18 @@ export function dig(state: GameState): Result {
   if (state.mode !== 'land') return fail(state, 'Reach an island before digging.');
   const island = ISLANDS.find(item => item.id === state.island);
   if (!island) return fail(state, 'This shore is not charted.');
-  const target = shoreTarget(state, island);
-  if (!target) return fail(state, 'No more caches are marked on this island.');
-  if (distance(state.position, target) > 2.4) return fail(state, 'Nothing here. Follow the clue and watch the signal.');
+  const search = shoreSearch(state, island);
+  if (!search) return fail(state, 'No more caches are marked on this island.');
+  if (!state.landmarkReached) return fail(state, `Find the ${island.landmark} first.`);
+  if (!search.inArea) return fail(state, 'Follow the clue to the search area.');
+  if (search.range > DIG_RADIUS) return fail(state, 'Move closer.');
+  const { target } = search;
   if (!state.found.includes(island.id)) {
     const found = [...state.found, island.id];
-    return { state: { ...state, found, cargo: state.cargo + island.value }, treasure: target, success: true,
+    return { state: { ...state, landmarkReached: false, found, cargo: state.cargo + island.value }, treasure: target, success: true,
       message: `A chest! ${island.value} coins and a map fragment. ${found.length === 3 ? 'The fragments reveal a vault north of the twin palms.' : 'The chart reveals another island.'}` };
   }
-  return { state: { ...state, vaultFound: true, cargo: state.cargo + VAULT_VALUE }, treasure: target, success: true,
+  return { state: { ...state, landmarkReached: false, vaultFound: true, cargo: state.cargo + VAULT_VALUE }, treasure: target, success: true,
     message: `The hidden vault! You found the Star Compass and ${VAULT_VALUE} coins. Return to port to bank your haul.` };
 }
 
@@ -106,7 +134,7 @@ export function upgrade(state: GameState, kind: 'sail' | 'hull'): Result {
 
 export function rescue(state: GameState): Result {
   const lost = Math.floor(state.cargo / 2);
-  return { state: { ...state, mode: 'sea', position: { ...HOME }, boat: { ...HOME }, island: null,
+  return { state: { ...state, mode: 'sea', position: { ...HOME }, boat: { ...HOME }, island: null, landmarkReached: false,
     speed: 0, sailing: false, trim: 0, hull: maxHull(state), cargo: state.cargo - lost },
     message: `The harbor crew towed you home. ${lost} coins were lost overboard.`, success: true };
 }

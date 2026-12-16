@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bankHaul, cacheAt, dig, ISLANDS, newGame, replay, rescue, upgrade, VAULT } from './simulation';
+import { bankHaul, cacheAt, dig, ISLANDS, landmarkAt, newGame, replay, rescue, shoreSearch, upgrade, VAULT } from './simulation';
 import { resolveSeaPosition, sailPlan, sailingStep, walkStep } from './sailing';
 import { nearestShorePoint, shoreDistance, shorePoint, shoreRadius, terrainHeight } from './shoreline';
 import { waveHeight } from './waves';
@@ -124,17 +124,50 @@ describe('expedition rules', () => {
     expect(Math.sqrt(shoreEnergy / seaEnergy)).toBeLessThan(.45);
     expect(Math.sqrt(stormEnergy / seaEnergy)).toBeGreaterThan(1.3);
   });
+  it('blocks the straight beach shortcut and resets the landmark after departure or tow', () => {
+    const island = ISLANDS[0];
+    const beach = { ...newGame(), mode: 'land' as const, island: island.id, position: { x: 1, z: 8 } };
+    const shortcut = walkStep(beach, { x: 0, z: -9 });
+    expect(shortcut.position).toEqual(cacheAt(island));
+    expect(dig(shortcut).success).toBe(false);
+    expect(shoreSearch(shortcut, island)?.inArea).toBe(false);
+    const trail = walkStep(shortcut, { x: -5, z: 0 });
+    expect(trail.landmarkReached).toBe(true);
+    expect(walkStep(trail, { x: 0, z: 25 }).landmarkReached).toBe(false);
+    expect(rescue(trail).state.landmarkReached).toBe(false);
+  });
+  it('counts net eastward paces and allows misses in the broader search area', () => {
+    const island = ISLANDS[0];
+    const atPalms = walkStep({ ...newGame(), mode: 'land', island: island.id, position: landmarkAt(island) }, { x: 0, z: 0 });
+    const east = walkStep(atPalms, { x: 3, z: 0 });
+    expect(shoreSearch(east, island)).toMatchObject({ inArea: true, paces: '3 paces east' });
+    expect(dig(east)).toMatchObject({ success: false, state: east });
+    const detour = walkStep(east, { x: -2, z: -4 });
+    expect(shoreSearch(detour, island)).toMatchObject({ inArea: false, paces: '1 pace east' });
+    const back = walkStep(detour, { x: -2, z: 0 });
+    expect(shoreSearch(back, island)?.paces).toBe('1 pace west');
+    const glint = walkStep(east, { x: 2, z: 0 });
+    expect(dig(glint)).toMatchObject({ success: true, state: { cargo: 80 } });
+  });
   it('requires an accurate shore dig and reveals the vault only after all three caches', () => {
     let state = newGame();
     expect(dig(state).success).toBe(false);
     for (const island of ISLANDS) {
       state = { ...state, mode: 'land', island: island.id, position: { ...island.beach } };
       expect(dig(state).success).toBe(false);
-      state = dig({ ...state, position: cacheAt(island) }).state;
+      expect(dig({ ...state, position: cacheAt(island) }).success).toBe(false);
+      state = walkStep({ ...state, position: landmarkAt(island) }, { x: .1, z: 0 });
+      state = dig(walkStep(state, { x: 4.9, z: 0 })).state;
+      expect(shoreSearch(state, island)).toBeNull();
     }
     expect(state.cargo).toBe(470);
     expect(state.found).toHaveLength(3);
-    state = dig({ ...state, island: 'cove', position: VAULT }).state;
+    state = { ...state, island: 'cove', position: VAULT };
+    expect(dig(state).success).toBe(false);
+    state = walkStep(state, { x: 0, z: 6 });
+    state = walkStep(state, { x: 0, z: -6 });
+    expect(shoreSearch(state, ISLANDS[0])).toMatchObject({ vault: true, paces: '6 paces north' });
+    state = dig(state).state;
     expect(state.vaultFound).toBe(true);
     expect(state.cargo).toBe(970);
     expect(dig(state).success).toBe(false);

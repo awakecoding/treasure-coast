@@ -1,8 +1,8 @@
 # Treasure Coast
 
 Sail toward any island to land automatically, then follow the landmark clue
-on foot. Walk into the water to leave from that shore. Dig where the signal
-is strongest. Carry the finds home to bank them and buy upgrades. The southern
+on foot. Walk into the water to leave from that shore. Carry the finds home
+to bank them and buy upgrades. The southern
 storm wears down the hull while underway; ordinary landings cause no damage. A harbor
 tow is always available from Pause, at the cost of half the unbanked haul.
 Three map fragments reveal the hidden vault. Bank the vault haul to replay
@@ -36,8 +36,15 @@ can also be hosted at a GitHub Pages project subpath such as
 - **Keyboard:** hold W/S or the up/down arrows to move, A/D or left/right
   arrows to turn, and release to stop. Escape opens Pause. The visible arrows
   also work with a mouse or pointer.
+- **Treasure hunt:** follow Warmer/Colder to the landmark first. At Twin Palm
+  Cove, walk between the red-banded palms. When the clue changes, use your
+  compass heading and pace count to follow it. Paces measure how far east
+  or north you are from the landmark, not how far you have walked.
+  A gold Dig button means you are in the search area, not necessarily on
+  the chest. Look for gold flecks in the sand and dig beside them.
+  Leaving the island resets the trail, not your collected treasure.
 - Sailing into any shore lands automatically. Walk into the water to return
-  to the boat. Use Dig ashore and Bank or Harbor near the home harbor.
+  to the boat. Use Bank or Harbor near the home harbor.
 - **Wind and trim:** the trim button shows where the wind comes from, its
   strength, and your boat speed. Auto follows the wind. Tap the button or
   press **T** to cycle Auto, Close, Reach and Run. Matching the suggested

@@ -42,12 +42,23 @@ async function layout(page) {
   assert.ok(map && map.width >= 110 && map.height >= 110, 'minimap has a legible on-screen footprint');
   const viewport = page.viewportSize();
   assert.ok(map.x >= 0 && map.y >= 0 && map.x + map.width <= viewport.width && map.y + map.height <= viewport.height);
-  for (const selector of ['.mission', '.top-actions', '#stick', '#action', '#shore-clue']) {
+  const controls = new Map([['#minimap', map]]);
+  for (const selector of ['.mission', '.top-actions', '#stick', '#action', '#signal', '#shore-clue']) {
     if (!await page.locator(selector).isVisible()) continue;
     const bounds = await page.locator(selector).boundingBox();
-    const overlap = Math.min(map.x + map.width, bounds.x + bounds.width) > Math.max(map.x, bounds.x) &&
-      Math.min(map.y + map.height, bounds.y + bounds.height) > Math.max(map.y, bounds.y);
-    assert.equal(overlap, false, `map does not cover ${selector}`);
+    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= viewport.width &&
+      bounds.y + bounds.height <= viewport.height, `${selector} fits ${viewport.width}x${viewport.height}`);
+    for (const [name, other] of controls) {
+      const overlap = Math.min(other.x + other.width, bounds.x + bounds.width) > Math.max(other.x, bounds.x) &&
+        Math.min(other.y + other.height, bounds.y + bounds.height) > Math.max(other.y, bounds.y);
+      assert.equal(overlap, false, `${name} does not cover ${selector} at ${viewport.width}x${viewport.height}`);
+    }
+    controls.set(selector, bounds);
+  }
+  if (controls.has('#signal')) {
+    const signal = controls.get('#signal'), dig = controls.get('#action');
+    assert.ok(dig && Math.min(Math.abs(signal.x + signal.width - dig.x),
+      Math.abs(signal.y + signal.height - dig.y)) <= 10, 'signal sits beside or directly above Dig');
   }
   const colors = await page.locator('#minimap canvas').evaluate(canvas => {
     const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
@@ -76,6 +87,41 @@ async function seedLand(page) {
   }));
   await page.reload({ waitUntil: 'networkidle', timeout: 120000 });
   await page.waitForFunction(() => document.querySelector('#minimap canvas').dataset.mode === 'land');
+}
+
+async function checkSearch(page) {
+  await seedLand(page);
+  const walk = async (key, axis, end) => {
+    await page.keyboard.down(key);
+    await page.waitForFunction(([axis, end, sign]) => {
+      const n = JSON.parse(document.querySelector('.world').dataset.navigation);
+      return n[axis] * sign >= end * sign;
+    }, [axis, end, axis === 'z' || key === 's' ? -1 : 1], { timeout: 15000 });
+    await page.keyboard.up(key);
+  };
+  const dig = page.getByRole('button', { name: 'Dig', exact: true });
+  await walk('w', 'z', -.8);
+  assert.ok(await dig.isDisabled(), 'passing the buried chest before the landmark cannot skip the clue');
+  await page.mouse.move(260, 340); await page.mouse.down();
+  await page.mouse.move(260 + Math.PI / 2 / .004, 340); await page.mouse.up();
+  await walk('s', 'x', -3.9);
+  assert.match(await page.locator('#paces').innerText(), /Facing E.*paces east/);
+  await capture(page, 'east-from-palms.png');
+  await walk('w', 'x', -2.7);
+  assert.equal(await page.locator('#trend').innerText(), 'Warmer');
+  await walk('w', 'x', -1.75);
+  assert.ok(await dig.isEnabled(), 'Dig lights up for the area, not just the exact chest');
+  await dig.click();
+  assert.equal(await page.locator('#trend').innerText(), 'Move closer.');
+  await walk('w', 'x', .2);
+  assert.equal(await page.locator('#trend').innerText(), 'Look for gold');
+  assert.equal(await page.locator('#notice.visible').count(), 0, 'no stale miss over the gold sand');
+  await walk('w', 'x', 3.2);
+  assert.equal(await page.locator('#trend').innerText(), 'Colder');
+  await walk('s', 'x', 1.2);
+  await dig.click();
+  assert.equal(await page.locator('#cargo').innerText(), '80');
+  assert.ok(await page.locator('#signal').isHidden());
 }
 
 try {
@@ -138,6 +184,8 @@ try {
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await capture(page, 'after-desktop.png');
   console.log('desktop-focus: blur releases keyboard/drag; hidden time freezes; return, manual pause and full chart passed');
+  await checkSearch(page);
+  console.log('shore search: landmark, pace count, warmer/colder, miss recovery and successful dig passed');
   await context.close();
 
   for (const [name, viewport] of [
@@ -165,7 +213,10 @@ try {
     assert.equal(await page.locator('.minimap-caption').textContent(), 'B Boat · H Harbor');
     await capture(page, `shore-${name}.png`);
     if (name === 'portrait') {
-      await page.setViewportSize({ width: 844, height: 390 }); await layout(page);
+      for (const [width, height] of [[844, 390], [568, 320], [480, 320], [320, 480], [320, 568], [640, 545]]) {
+        await page.setViewportSize({ width, height });
+        await layout(page);
+      }
       await page.setViewportSize(viewport); await layout(page);
     }
     console.log(`${name}: minimap sailing/shore, no control overlap, rotation and mobile safety pause passed`);

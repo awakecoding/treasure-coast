@@ -5,7 +5,7 @@ import { SeaAudio } from './audio';
 import { hasTouchControls, TouchControls } from './controls';
 import {
   ISLANDS, HOME, bankHaul, dig, distance, maxHull, newGame,
-  nextTarget, replay, rescue, shoreTarget, upgrade,
+  nextTarget, replay, rescue, shoreSearch, upgrade,
   type GameState, type Island, type Point, type Result,
 } from './simulation';
 import { GameStore } from './storage';
@@ -36,7 +36,9 @@ app.innerHTML = `
       <canvas width="320" height="320" aria-hidden="true"></canvas>
       <span class="minimap-caption"></span>
     </button>
-    <div class="shore-clue" id="shore-clue" hidden><span>THE CLUE</span><p id="clue-text"></p><small id="signal"></small></div>
+    <div class="shore-clue" id="shore-clue" hidden>
+      <span id="clue-stage"></span><p id="clue-text"></p><strong id="paces"></strong>
+    </div>
     <div class="helm desktop-controls">
       <div class="steer" aria-label="Steering controls">
         <button data-hold="left" aria-label="Turn left">‹</button><button data-hold="forward" aria-label="Move forward">↑</button><button data-hold="back" aria-label="Move backward">↓</button><button data-hold="right" aria-label="Turn right">›</button>
@@ -49,6 +51,10 @@ app.innerHTML = `
       </div>
     </div>
     <div class="actions">
+      <div id="signal" hidden>
+        <div class="signal-row"><span>Signal</span><div id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
+        <strong id="trend" aria-live="polite"></strong>
+      </div>
       <button id="action" class="primary-control" hidden>Dig</button>
       <button id="trim" title="Change sail trim (T)"><span id="breeze"></span><strong id="sheet"></strong></button>
     </div>
@@ -66,8 +72,12 @@ const objective = element<HTMLElement>('#objective');
 const direction = element<HTMLElement>('#direction');
 const notice = element<HTMLElement>('#notice');
 const clue = element<HTMLElement>('#shore-clue');
+const clueStage = element<HTMLElement>('#clue-stage');
 const clueText = element<HTMLElement>('#clue-text');
+const paces = element<HTMLElement>('#paces');
 const signal = element<HTMLElement>('#signal');
+const bars = element<HTMLElement>('#bars');
+const trend = element<HTMLElement>('#trend');
 const overlay = element<HTMLElement>('#overlay');
 const action = element<HTMLButtonElement>('#action');
 const hullText = element<HTMLElement>('#hull');
@@ -97,6 +107,8 @@ let lookYaw = 0;
 let lookPitch = -0.07;
 let selected: Point | null = null;
 let shoreGuide: { island: Island; from: Point; point: Point } | null = null;
+let reading: { range: number; trackingCache: boolean; trend: string; until: number } | null = null;
+let digMiss = '';
 let elapsed = 0;
 let savedAt = 0;
 let previousTime = 0;
@@ -166,15 +178,8 @@ function persist(): void {
 }
 
 function apply(result: Result): void {
-  const landing = result.success && state.mode === 'sea' && result.state.mode === 'land';
   state = result.state;
-  const island = currentIsland();
-  if (landing && island && shoreTarget(state, island)) {
-    notice.classList.remove('visible');
-    window.clearTimeout(noticeTimer);
-  } else {
-    announce(result.message, result.success ? 6500 : 4000);
-  }
+  announce(result.message, result.success ? 6500 : 4000);
   if (result.success) {
     if (result.treasure) {
       chestLocation = result.treasure;
@@ -183,8 +188,8 @@ function apply(result: Result): void {
       const relic = world.chest.getObjectByName('star-compass');
       if (relic) relic.visible = result.state.vaultFound;
       audio.sound(740);
+      lookPitch = -.07;
     }
-    if (state.mode === 'land') lookYaw = state.heading;
     persist();
   }
   updateHud();
@@ -202,6 +207,59 @@ function headingTo(target: Point): string {
 
 function currentIsland(): Island | undefined {
   return ISLANDS.find(item => item.id === state.island);
+}
+
+const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+function bearing(angle: number): string {
+  const step = Math.round(angle * 4 / Math.PI);
+  return compass[(step % 8 + 8) % 8];
+}
+
+function updateSearch(island: Island | undefined): void {
+  const search = island && shoreSearch(state, island);
+  clue.hidden = signal.hidden = !search;
+  world.showGoldSand(search && state.landmarkReached ? search.target : null);
+  if (!island || !search) {
+    reading = null;
+    digMiss = '';
+    action.classList.remove('search-ready');
+    action.removeAttribute('aria-describedby');
+    if (island) {
+      objective.textContent = 'Explore the coast';
+      direction.textContent = 'Walk into the sea to leave';
+      action.hidden = true;
+    }
+    return;
+  }
+  const trackingCache = !!state.landmarkReached;
+  const { range, inArea, vault } = search;
+  objective.textContent = !trackingCache ? `Find the ${island.landmark}` : vault ? 'Find the hidden vault' : 'Find the gold sand';
+  direction.textContent = trackingCache ? 'Dig beside the glint' : 'Follow the signal';
+  clueStage.textContent = trackingCache ? '2 / 2  ·  THE CLUE' : '1 / 2  ·  LANDMARK';
+  clueText.textContent = !trackingCache ? island.hint : vault
+    ? 'Six paces north of the twins, the vault lies beneath a glint of gold.' : island.clue;
+  paces.textContent = `Facing ${bearing(lookYaw)}${trackingCache ? `  ·  ${search.paces}` : ''}`;
+
+  // A new leg has a different origin. Don't mistake that jump for getting colder.
+  if (!reading || reading.trackingCache !== trackingCache) {
+    reading = { range, trackingCache, trend: '', until: 0 };
+    action.setAttribute('aria-describedby', 'signal');
+  } else if (Math.abs(range - reading.range) >= .2) {
+    reading.trend = range < reading.range ? 'Warmer' : 'Colder';
+    reading.range = range;
+    reading.until = elapsed + 1.25;
+  }
+  const change = elapsed < reading.until ? reading.trend : '';
+  const level = inArea ? 4 : range < 6 ? 3 : range < 11 ? 2 : 1;
+  bars.dataset.level = String(level);
+  const hint = inArea ? (change === 'Colder' ? 'Colder' : 'Look for gold') :
+    change || (level === 3 ? 'Close' : level === 2 ? 'Faint' : 'Searching');
+  const feedback = digMiss || hint;
+  if (trend.textContent !== feedback) trend.textContent = feedback;
+  signal.dataset.tone = digMiss || hint === 'Colder' ? 'cold' : inArea ? 'gold' : hint === 'Warmer' ? 'warm' : '';
+  action.classList.toggle('search-ready', inArea);
+  action.hidden = false;
+  action.disabled = !inArea;
 }
 
 function nearestShore(island: Island): Point {
@@ -223,28 +281,16 @@ function updateHud(): void {
   hullText.textContent = `${Math.ceil(state.hull)}/${maxHull(state)}`;
   cargoText.textContent = String(state.cargo);
   const island = currentIsland();
-  clue.hidden = state.mode !== 'land' || !island;
   trimButton.hidden = state.mode !== 'sea';
   if (state.mode === 'land' && island) {
-    const target = shoreTarget(state, island);
-    clue.hidden = !target;
     missionLabel.textContent = island.name.toUpperCase();
-    objective.textContent = target ? (state.found.includes(island.id) ? 'Find the hidden vault' : 'Search for the cache') : 'Explore the coast';
-    direction.textContent = target ? 'Follow the clue ashore' : 'Walk into the sea to leave';
-    clueText.textContent = state.found.includes(island.id) && target
-      ? 'The three fragments point six paces north of the twin palms.'
-      : target ? island.clue : 'This island is searched. Walk into the sea to leave.';
-    const range = target ? distance(state.position, target) : Infinity;
-    signal.textContent = !target ? '' : range <= 2.4 ? 'SIGNAL  ● ● ●  ·  DIG HERE' :
-      range < 6 ? 'SIGNAL  ● ● ○  ·  CLOSE' : range < 11 ? 'SIGNAL  ● ○ ○  ·  FAINT' : 'SIGNAL  ○ ○ ○  ·  SEARCHING';
     action.textContent = 'Dig';
-    action.hidden = false;
-    action.disabled = !target;
+    updateSearch(island);
     windText.textContent = 'ON FOOT · HOLD TO MOVE';
   } else {
+    if (reading) updateSearch(undefined);
     const plan = sailPlan(state.position, state.heading, elapsed, trimSetting);
-    const compass = ['N','NE','E','SE','S','SW','W','NW'];
-    const from = compass[(Math.round(plan.windFrom * 4 / Math.PI) + 8) % 8];
+    const from = bearing(plan.windFrom);
     breeze.textContent = `${from} ${Math.round(plan.strength)} kn · ${Math.abs(state.speed).toFixed(1)} kn boat`;
     sheet.textContent = trimSetting === 'Auto' ? `Auto trim · ${plan.best}` :
       `${trimSetting} · ${trimSetting === plan.best ? 'Best trim' : `Try ${plan.best}`}`;
@@ -419,8 +465,14 @@ function cycleTrim(): void {
 }
 trimButton.addEventListener('click', cycleTrim);
 action.addEventListener('click', () => {
-  if (state.mode === 'land') apply(dig(state));
-  else if (action.textContent === 'Harbor') harborPanel();
+  if (state.mode === 'land') {
+    const result = dig(state);
+    if (result.success) apply(result);
+    else {
+      digMiss = result.message;
+      updateHud();
+    }
+  } else if (action.textContent === 'Harbor') harborPanel();
   else if (action.textContent === 'Bank') apply(bankHaul(state));
 });
 stick.addEventListener('pointerdown', () => { if (state.mode === 'land') chestUntil = 0; });
@@ -468,7 +520,7 @@ renderer.domElement.addEventListener('pointermove', event => {
   const dx = event.clientX - pointer.x;
   const dy = event.clientY - pointer.y;
   if (state.mode === 'sea') state = { ...state, heading: state.heading + dx * 0.004 };
-  else { lookYaw += dx * 0.004; lookPitch = Math.max(-0.65, Math.min(0.5, lookPitch - dy * 0.003)); }
+  else { lookYaw += dx * 0.004; lookPitch = Math.max(-1.35, Math.min(0.5, lookPitch - dy * 0.003)); }
   pointer.x = event.clientX; pointer.y = event.clientY;
 });
 const clearPointer = (event: PointerEvent) => { if (pointer?.id === event.pointerId) pointer = null; };
@@ -488,8 +540,15 @@ function moveOnLand(dt: number): void {
   const movement = (held.has('forward') || keys.has('w') || keys.has('arrowup') ? 1 : 0) -
     (held.has('back') || keys.has('s') || keys.has('arrowdown') ? 1 : 0);
   const forward = Math.max(-1, Math.min(1, movement - touchControls.y));
-  state = walkStep(state, { x: Math.sin(lookYaw) * forward * dt * 4.5,
-    z: -Math.cos(lookYaw) * forward * dt * 4.5 });
+  const previous = state;
+  const speed = state.landmarkReached ? 2.8 : 4.5;
+  state = walkStep(state, { x: Math.sin(lookYaw) * forward * dt * speed,
+    z: -Math.cos(lookYaw) * forward * dt * speed });
+  if (distance(previous.position, state.position) > 0) digMiss = '';
+  if (!previous.landmarkReached && state.landmarkReached) {
+    audio.sound(520);
+    persist();
+  }
 }
 
 function updateCamera(): void {
@@ -527,10 +586,11 @@ function updateCamera(): void {
     world.camera.lookAt(state.position.x + Math.sin(heading) * ahead, 2,
       state.position.z - Math.cos(heading) * ahead);
   } else {
-    const eye = world.groundHeight(state.position.x, state.position.z) + 2.1;
+    const eye = world.groundHeight(state.position.x, state.position.z) + 1.75;
+    const pitch = Math.max(-1.4, lookPitch - (state.landmarkReached ? .42 : 0));
     world.camera.position.set(state.position.x, eye, state.position.z);
     world.camera.lookAt(state.position.x + Math.sin(lookYaw) * 20,
-      eye + Math.sin(lookPitch) * 20, state.position.z - Math.cos(lookYaw) * 20);
+      eye + Math.tan(pitch) * 20, state.position.z - Math.cos(lookYaw) * 20);
   }
   world.chest.visible = Boolean(chestLocation && elapsed < chestUntil);
   if (chestLocation) {
@@ -565,6 +625,7 @@ function frame(now: number): void {
       resetTouch();
       if (state.mode === 'land') {
         lookYaw = state.heading;
+        lookPitch = -.07;
         selected = null;
         notice.classList.remove('visible');
       } else {

@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { terrainHeight } from './shoreline';
 import { sailPlan, type Trim } from './sailing';
+import type { Point } from './simulation';
 import { waveGlsl, waveHeight } from './waves';
 
 export type IslandVisualData = {
@@ -223,7 +224,8 @@ function makeFrond(material: THREE.Material, length: number, seed: number, age: 
 type AnimatedFrond = { object: THREE.Object3D; angle: number; phase: number };
 type AnimatedSail = { geometry: THREE.BufferGeometry; base: Float32Array; group: THREE.Group; jib: boolean };
 
-function makePalm(height: number, seed: number, fronds: AnimatedFrond[], bark: THREE.Texture, barkNormal: THREE.Texture): THREE.Group {
+function makePalm(height: number, seed: number, fronds: AnimatedFrond[], bark: THREE.Texture, barkNormal: THREE.Texture,
+  twin = 0): THREE.Group {
   const rand = random(seed);
   const palm = new THREE.Group();
   const trunkMaterial = new THREE.MeshStandardMaterial({
@@ -233,8 +235,8 @@ function makePalm(height: number, seed: number, fronds: AnimatedFrond[], bark: T
   const trunkPoints: THREE.Vector3[] = [];
   const trunkParts: THREE.Mesh[] = [], ringParts: THREE.Mesh[] = [];
   const ringMaterial = new THREE.MeshStandardMaterial({ color: '#594a37', roughness: 1 });
-  const leanX = (rand() - 0.5) * 3.4;
-  const leanZ = (rand() - 0.5) * 3.4;
+  const leanX = twin ? twin * 2.45 : (rand() - 0.5) * 3.4;
+  const leanZ = twin ? -.45 : (rand() - 0.5) * 3.4;
   for (let i = 0; i <= 8; i++) {
     const t = i / 8;
     const arc = t * (2 - t);
@@ -250,6 +252,12 @@ function makePalm(height: number, seed: number, fronds: AnimatedFrond[], bark: T
       ring.position.copy(trunkPoints[i]);
       ringParts.push(ring);
     }
+  }
+  if (twin) {
+    const cloth = new THREE.MeshStandardMaterial({ color: '#ae3021', roughness: .92 });
+    const wrap = (t: number) => trunkPoints[1].clone().lerp(trunkPoints[2], t);
+    palm.add(cylinderBetween(wrap(.2), wrap(.4), .22, cloth, .215),
+      cylinderBetween(wrap(.48), wrap(.56), .213, cloth, .211));
   }
   const crown = trunkPoints[8];
   const leafMaterial = foliageMaterial();
@@ -308,6 +316,10 @@ function makeRock(scale: number, seed: number, material: THREE.Material): THREE.
   return rock;
 }
 
+function onVaultTrail(seed: number, x: number, z: number): boolean {
+  return seed === 1 && Math.abs(x) < 2 && z > -8 && z < 0;
+}
+
 function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: number, landmarkZ: number): THREE.Mesh {
   const rand = random(seed * 781);
   const vertices: number[] = [], colors: number[] = [];
@@ -345,7 +357,8 @@ function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: numbe
   for (let i = 0; i < count; i++) {
     const a = rand() * TAU, r = 3.5 + Math.sqrt(rand()) * 12.2;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if ((z > 4 && Math.abs(x) < 3.6) || Math.hypot(x - landmarkX, z - landmarkZ) < 3.6) continue;
+    if (Math.abs(x) < 3.6 || Math.hypot(x - landmarkX, z - landmarkZ) < 3.6 ||
+        onVaultTrail(seed, x - landmarkX, z - landmarkZ)) continue;
     const base = terrainHeight(x, z, seed);
     const tall = r < 13 && rand() < .24;
     const h = tall ? 1.2 + rand() * 1.5 : .06;
@@ -384,7 +397,8 @@ function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: numbe
   for (let i = 0; i < clumps; i++) {
     const angle = rand() * TAU, r = Math.sqrt(rand()) * 14.6;
     const x = Math.cos(angle) * r, z = Math.sin(angle) * r;
-    if (Math.abs(x + 1.15 * Math.sin(z * .48 + seed)) < 1.6 || Math.hypot(x - landmarkX, z - landmarkZ) < 1.2) continue;
+    if (Math.abs(x + 1.15 * Math.sin(z * .48 + seed)) < 1.6 || Math.hypot(x - landmarkX, z - landmarkZ) < 1.2 ||
+        onVaultTrail(seed, x - landmarkX, z - landmarkZ)) continue;
     const height = .12 + rand() * .28;
     const straw = rand();
     for (let j = 0; j < 12; j++) {
@@ -778,6 +792,44 @@ function makeChest(woodTexture: THREE.Texture): THREE.Group {
   return chest;
 }
 
+function makeGoldSand() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const glow = ctx.createRadialGradient(128, 128, 0, 128, 128, 122);
+  glow.addColorStop(0, 'rgba(255,204,83,.85)');
+  glow.addColorStop(.5, 'rgba(255,176,46,.5)');
+  glow.addColorStop(1, 'rgba(249,173,42,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 256, 256);
+  const rand = random(536);
+  for (let i = 0; i < 420; i++) {
+    const a = rand() * TAU, r = rand() * 106;
+    ctx.fillStyle = i % 3 ? '#fff3b4' : '#c87619';
+    const size = 1 + rand() * 3;
+    ctx.fillRect(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, size, size);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sand = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.65, 12, 10).rotateX(-PI / 2),
+    new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, toneMapped: false }));
+  const star = new THREE.Shape();
+  for (let i = 0; i < 8; i++) {
+    const a = i * PI / 4, r = i % 2 ? .16 : 1;
+    if (i === 0) star.moveTo(1, 0);
+    else star.lineTo(r * Math.cos(a), r * Math.sin(a));
+  }
+  const glint = new THREE.ShapeGeometry(star);
+  const light = new THREE.MeshBasicMaterial({ color: '#fff9c2', toneMapped: false });
+  for (const [x, z] of [[-.35, .08], [.1, -.23], [.38, .16]]) {
+    const sparkle = new THREE.Mesh(glint, light);
+    sparkle.position.set(x, 0, z);
+    sand.add(sparkle);
+  }
+  sand.visible = false;
+  return sand;
+}
+
 export class TreasureWorld {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(48, 1, 0.1, 1800);
@@ -793,6 +845,7 @@ export class TreasureWorld {
   private readonly nearWater: THREE.Mesh;
   private readonly sparkles: THREE.Points;
   private readonly chestGlint: THREE.Mesh;
+  private readonly goldSand = makeGoldSand();
   private readonly islands: IslandVisualData[];
   private readonly sun: THREE.DirectionalLight;
   private reducedDetail: boolean;
@@ -1092,20 +1145,22 @@ export class TreasureWorld {
         this.scene.add(lowGrowth);
         detailPairs.push({ high: undergrowth, low: lowGrowth });
       }
-      const addPalm = (x: number, z: number, height: number, n: number, extra = false) => {
-        const palm = makePalm(height, n, this.fronds, bark, barkNormal);
+      const addPalm = (x: number, z: number, height: number, n: number, extra = false, twin = 0) => {
+        const palm = makePalm(height, n, this.fronds, bark, barkNormal, twin);
         palm.position.set(x, terrainHeight(x - island.x, z - island.z, seed), z);
         this.scene.add(palm);
         if (extra) highOnly.push(palm);
       };
       if (index === 0) {
-        addPalm(island.landmarkX, island.landmarkZ, 8.2, 800);
-        addPalm(island.landmarkX + 1.8, island.landmarkZ - 0.9, 6.7, 801);
+        addPalm(island.landmarkX - .78, island.landmarkZ + .9, 8.2, 800, false, -1);
+        addPalm(island.landmarkX + .78, island.landmarkZ - .9, 7.4, 801, false, 1);
       } else if (index === 1) {
         const landmark = new THREE.Group();
-        for (let i = 0; i < 5; i++) {
-          const rock = makeRock(i === 0 ? 2.5 : 1.2, 300 + i, rockMaterial);
-          rock.position.set(i === 0 ? 0 : Math.cos(i * 2.4) * 1.6, i === 0 ? 1.45 : 0.7, i === 0 ? 0 : Math.sin(i * 2.4) * 1.2);
+        for (const side of [-1, 1]) {
+          const rock = makeRock(1, 300 + side, rockMaterial);
+          rock.scale.set(1.05, 2.3 + side * .25, 1.35);
+          rock.position.set(0, 1.45, side * 1.95);
+          rock.rotation.x = side * .18;
           landmark.add(rock);
         }
         landmark.position.set(island.landmarkX, terrainHeight(island.landmarkX - island.x, island.landmarkZ - island.z, seed), island.landmarkZ);
@@ -1125,7 +1180,7 @@ export class TreasureWorld {
         const radius = 7 + foliageRand() * 5;
         const x = island.x + Math.cos(angle) * radius;
         const z = island.z + Math.sin(angle) * radius;
-        if (Math.hypot(x - island.landmarkX, z - island.landmarkZ) < 3) continue;
+        if (Math.hypot(x - island.landmarkX, z - island.landmarkZ) < 4.5) continue;
         addPalm(x, z, 5.3 + foliageRand() * 3, 1000 + index * 100 + i, quality === 'high' && i >= 7);
       }
       for (let i = 0; i < 8; i++) {
@@ -1168,7 +1223,7 @@ export class TreasureWorld {
         for (let i = 0; i < count; i++) {
           const angle = rand() * TAU, radius = 4 + Math.sqrt(rand()) * 10;
           const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
-          if ((z > 4 && Math.abs(x) < 3.6) ||
+          if (Math.abs(x) < 3.6 || onVaultTrail(seed, island.x + x - island.landmarkX, island.z + z - island.landmarkZ) ||
               Math.hypot(island.x + x - island.landmarkX, island.z + z - island.landmarkZ) < 4) continue;
           const scale = 1.1 + rand() * 1.1;
           const transform = new THREE.Object3D();
@@ -1235,7 +1290,7 @@ export class TreasureWorld {
     }));
     this.chestGlint.position.set(0.52, 1.06, 0.48);
     this.chest.add(this.chestGlint);
-    this.scene.add(this.chest);
+    this.scene.add(this.chest, this.goldSand);
 
     const wakeCanvas = document.createElement('canvas');
     wakeCanvas.width = wakeCanvas.height = 64;
@@ -1288,6 +1343,22 @@ export class TreasureWorld {
     this.activateLowDetail();
   }
 
+  showGoldSand(target: Point | null): void {
+    const sand = this.goldSand;
+    sand.visible = !!target;
+    if (!target || (sand.position.x === target.x && sand.position.z === target.z)) return;
+    sand.position.set(target.x, this.groundHeight(target.x, target.z), target.z);
+    // Drape the patch over the slope instead of letting a flat decal clip into it.
+    const height = (x: number, z: number) => this.groundHeight(target.x + x, target.z + z) - sand.position.y;
+    const vertices = sand.geometry.getAttribute('position');
+    for (let i = 0; i < vertices.count; i++) {
+      vertices.setY(i, height(vertices.getX(i), vertices.getZ(i)) + .035);
+    }
+    vertices.needsUpdate = true;
+    sand.geometry.computeBoundingSphere();
+    for (const star of sand.children) star.position.y = height(star.position.x, star.position.z) + .15;
+  }
+
   groundHeight(x: number, z: number): number {
     let nearest = 0;
     for (let i = 1; i < this.islands.length; i++) {
@@ -1300,6 +1371,10 @@ export class TreasureWorld {
 
   update(timeSeconds: number, reducedMotion: boolean, speed: number, trim: Trim = 'Auto', dt = 0): void {
     const t = reducedMotion ? 0 : timeSeconds;
+    if (this.goldSand.visible) this.goldSand.children.forEach((star, i) => {
+      star.quaternion.copy(this.camera.quaternion);
+      star.scale.setScalar(reducedMotion ? .095 : .025 + .115 * Math.pow(.5 + .5 * Math.sin(t * 4 + i * 2.1), 3));
+    });
     const x = this.boat.position.x, z = this.boat.position.z;
     const heading = -this.boat.rotation.y;
     const sample = (forward: number, side: number) => waveHeight(
