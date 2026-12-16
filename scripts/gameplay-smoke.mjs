@@ -172,12 +172,14 @@ try {
   assert.equal(saved.cargo, 0);
   await page.getByRole('button', { name: 'Harbor', exact: true }).tap();
   await page.getByRole('button', { name: 'Faster sails · 100 coins' }).tap();
-  await page.getByRole('button', { name: 'Reinforced hull · 140 coins' }).tap();
+  assert.match(await page.locator('.voyage-log').innerText(), /Gold rails.*Amber lanterns.*Gilded sail borders.*Star Compass crest/);
+  assert.equal(await page.locator('#bank').innerText(), '870');
   await page.getByRole('button', { name: 'Begin another voyage' }).tap();
   saved = await readSave();
-  assert.deepEqual([saved.voyage, saved.bank, saved.found.length, saved.sailUpgrade, saved.hullUpgrade], [2, 730, 0, 1, 1]);
+  assert.deepEqual([saved.voyage, saved.bank, saved.found.length, saved.sailUpgrade], [2, 870, 0, 1]);
+  assert.ok(!('hull' in saved) && !('hullUpgrade' in saved));
   assert.deepEqual(errors, []);
-  console.log('Touch hold and release, rotation, automatic transitions, all caches, vault, bank, upgrades, reload and replay passed.');
+  console.log('Touch hold and release, rotation, automatic transitions, all caches, vault, bank, decorations, reload and replay passed.');
 } finally {
   await context.close();
   await browser.close();

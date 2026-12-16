@@ -4,8 +4,8 @@ import { TreasureWorld } from './world';
 import { SeaAudio } from './audio';
 import { hasTouchControls, TouchControls } from './controls';
 import {
-  ISLANDS, HOME, bankHaul, dig, distance, maxHull, newGame,
-  nextTarget, replay, rescue, shoreSearch, upgrade,
+  BOAT_REWARDS, ISLANDS, HOME, SAIL_COST, bankHaul, boatTier, dig, distance, newGame,
+  nextTarget, replay, rescue, shoreSearch, upgradeSails, wealth,
   type GameState, type Island, type Point, type Result,
 } from './simulation';
 import { GameStore } from './storage';
@@ -23,7 +23,7 @@ app.innerHTML = `
     <div class="vignette"></div>
     <header class="topbar">
       <div class="identity"><strong>Treasure Coast</strong></div>
-      <div class="ship-status" aria-label="Voyage status"><span>HULL <b id="hull">100</b></span><i></i><span>HAUL <b id="cargo">0</b></span></div>
+      <div class="ship-status" aria-label="Voyage status"><span>BANK <b id="bank">0</b></span><i></i><span>HAUL <b id="cargo">0</b></span></div>
       <div class="top-actions"><button id="chart" class="icon-button" aria-label="Open treasure chart">⌁ <span>Chart</span></button><button id="pause" class="icon-button" aria-label="Pause">Ⅱ <span>Pause</span></button></div>
     </header>
     <section class="mission" aria-live="polite">
@@ -80,7 +80,7 @@ const bars = element<HTMLElement>('#bars');
 const trend = element<HTMLElement>('#trend');
 const overlay = element<HTMLElement>('#overlay');
 const action = element<HTMLButtonElement>('#action');
-const hullText = element<HTMLElement>('#hull');
+const bankText = element<HTMLElement>('#bank');
 const cargoText = element<HTMLElement>('#cargo');
 const windText = element<HTMLElement>('#wind');
 const trimButton = element<HTMLButtonElement>('#trim');
@@ -178,8 +178,10 @@ function persist(): void {
 }
 
 function apply(result: Result): void {
+  const rewards = BOAT_REWARDS.slice(boatTier(state), boatTier(result.state));
   state = result.state;
-  announce(result.message, result.success ? 6500 : 4000);
+  const fitted = rewards.length ? ` New on your boat: ${rewards.map(reward => reward.name).join(', ')}.` : '';
+  announce(result.message + fitted, result.success ? 6500 : 4000);
   if (result.success) {
     if (result.treasure) {
       chestLocation = result.treasure;
@@ -278,7 +280,8 @@ function updateHud(): void {
     pitch: world.boat.rotation.x, roll: world.boat.rotation.z,
     waveTime: state.reducedMotion ? 0 : elapsed,
   });
-  hullText.textContent = `${Math.ceil(state.hull)}/${maxHull(state)}`;
+  world.setBoatTier(boatTier(state));
+  bankText.textContent = String(state.bank);
   cargoText.textContent = String(state.cargo);
   const island = currentIsland();
   trimButton.hidden = state.mode !== 'sea';
@@ -306,8 +309,7 @@ function updateHud(): void {
     action.hidden = !home;
     action.textContent = state.cargo > 0 ? 'Bank' : 'Harbor';
     action.disabled = false;
-    windText.textContent = state.hull <= 0 ? 'HULL DAMAGED · OPEN PAUSE FOR TOW' :
-      'HOLD TO MOVE';
+    windText.textContent = 'HOLD TO MOVE';
   }
 }
 
@@ -411,13 +413,26 @@ function chartPanel(): void {
 function harborPanel(): void {
   const body = document.createElement('div');
   const summary = document.createElement('p'); summary.className = 'panel-intro';
-  summary.textContent = `Banked ${state.bank} coins · aboard ${state.cargo} coins · hull ${Math.ceil(state.hull)}/${maxHull(state)}`;
+  summary.textContent = `Banked ${state.bank} coins · aboard ${state.cargo} coins`;
+  const tier = boatTier(state);
+  const next = BOAT_REWARDS[tier];
+  const fittings = document.createElement('section');
+  fittings.className = 'voyage-log';
+  const heading = document.createElement('h2');
+  heading.textContent = 'Boat treasures';
+  const list = document.createElement('p');
+  list.textContent = tier ? BOAT_REWARDS.slice(0, tier).map(reward => reward.name).join(' · ') :
+    'Your boat gains decorations as you collect treasure.';
+  const progress = document.createElement('p');
+  progress.textContent = next ? `${next.name} in ${next.coins - wealth(state)} more coins.` : 'All decorations fitted.';
+  fittings.append(heading, list, progress);
   const choices = document.createElement('div'); choices.className = 'panel-choices';
-  choices.append(button('Bank haul & repair', () => { apply(bankHaul(state)); harborPanel(); }));
-  choices.append(button(state.sailUpgrade ? 'Faster sails · fitted' : 'Faster sails · 100 coins', () => { apply(upgrade(state, 'sail')); harborPanel(); }));
-  choices.append(button(state.hullUpgrade ? 'Reinforced hull · fitted' : 'Reinforced hull · 140 coins', () => { apply(upgrade(state, 'hull')); harborPanel(); }));
+  const sails = button(state.sailUpgrade ? 'Faster sails · fitted' : `Faster sails · ${SAIL_COST} coins`,
+    () => { apply(upgradeSails(state)); harborPanel(); });
+  sails.disabled = !!state.sailUpgrade || state.bank < SAIL_COST;
+  choices.append(sails);
   if (state.vaultFound) choices.append(button('Begin another voyage', () => { const result = replay(state); apply(result); if (result.success) closeOverlay(); }));
-  body.append(summary, choices);
+  body.append(summary, fittings, choices);
   showPanel('Home harbor', body);
 }
 
@@ -610,7 +625,6 @@ function frame(now: number): void {
   if (!paused && !document.hidden) {
     elapsed += dt;
     const priorMode = state.mode;
-    const priorHull = state.hull;
     if (state.mode === 'sea') {
       const turn = (held.has('right') || keys.has('d') || keys.has('arrowright') ? 1 : 0) -
         (held.has('left') || keys.has('a') || keys.has('arrowleft') ? 1 : 0);
@@ -618,9 +632,7 @@ function frame(now: number): void {
         (held.has('back') || keys.has('s') || keys.has('arrowdown') ? 1 : 0) - touchControls.y;
       state = sailingStep(state, dt, Math.max(-1, Math.min(1, turn + touchControls.x)),
         Math.max(-1, Math.min(1, throttle)), elapsed, trimSetting);
-      if (state.hull <= 0 && !overlay.hidden) state.sailing = false;
     } else moveOnLand(dt);
-    if (priorHull > 0 && state.hull <= 0) announce('Hull damaged. Open Pause to call a harbor tow.', 12000);
     if (state.mode !== priorMode) {
       resetTouch();
       if (state.mode === 'land') {
@@ -677,8 +689,6 @@ async function start(): Promise<void> {
       storageBlocked = true;
       damagedSave = true;
       announce('Saved voyage is damaged. It was left untouched. Open Pause to start fresh.', 14000);
-    } else if (state.hull <= 0) {
-      announce('Hull damaged. Open Pause to call a harbor tow.', 12000);
     }
   } catch (error) {
     storageBlocked = true;

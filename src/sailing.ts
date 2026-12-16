@@ -47,7 +47,7 @@ export function sailingStep(state: GameState, dt: number, turn: number, throttle
   const heading = Math.atan2(Math.sin(start.heading + turn * delta * 1.6), Math.cos(start.heading + turn * delta * 1.6));
   const plan = sailPlan(start.position, heading, time, setting);
   const topSpeed = throttle < 0 ? 3.5 : (8 + start.sailUpgrade * 2) * plan.drive;
-  const target = start.hull > 0 ? Math.max(-1, Math.min(1, throttle)) * topSpeed : 0;
+  const target = Math.max(-1, Math.min(1, throttle)) * topSpeed;
   let speed = start.speed + (target - start.speed) * (1 - Math.exp(-delta * (target ? 2.4 : 5)));
   if (Math.abs(speed) < .02 && !target) speed = 0;
   // Model a tidal set only under way: releasing the helm still brings the boat to rest.
@@ -67,9 +67,8 @@ export function sailingStep(state: GameState, dt: number, turn: number, throttle
       return { ...start, heading: walkingHeading, mode: 'land', island: island.id, position, boat, speed: 0, sailing: false, trim: 0 };
     }
   }
-  const hull = end.z < -160 && Math.abs(speed) > 1 ? Math.max(0, start.hull - delta * .035) : start.hull;
-  return { ...start, heading, position: end, boat: end, speed, hull,
-    sailing: hull > 0 && target > 0, trim: hull > 0 && target > 0 ? plan.sheet : 0 };
+  return { ...start, heading, position: end, boat: end, speed,
+    sailing: target > 0, trim: target > 0 ? plan.sheet : 0 };
 }
 
 export function walkStep(state: GameState, delta: Point): GameState {

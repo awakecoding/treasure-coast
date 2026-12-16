@@ -13,6 +13,7 @@ button:disabled { opacity: .43; cursor: default; }
 .identity strong { font-family: Georgia, serif; font-weight: 400; font-size: 25px; line-height: 1.1; letter-spacing: -.025em; }
 .ship-status { display: flex; align-items: center; gap: 12px; padding-top: 6px; font-size: 10px; letter-spacing: .12em; color: #e7f2e7; }
 .ship-status b { display: block; color: white; font-size: 15px; letter-spacing: 0; }
+#bank { color: #ffdf8b; }
 .ship-status i { height: 25px; width: 1px; background: #ffffff77; }
 .top-actions { margin-left: auto; display: flex; gap: 8px; }
 .icon-button { min-width: 66px; padding: 8px 11px; color: #fff9e8; border: 1px solid #ffffff73; border-radius: 6px; background: #163d3fb8; font-size: 19px; line-height: 1; }

@@ -486,7 +486,7 @@ function makeMountains(layer: number, quality: 'high' | 'low', rock: THREE.Textu
 }
 
 function sail(width: number, height: number, canvas: THREE.Texture, canvasNormal: THREE.Texture,
-  sails: AnimatedSail[], jib = false): THREE.Group {
+  sails: AnimatedSail[], tier: THREE.Uniform<number>, jib = false): THREE.Group {
   const group = new THREE.Group();
   const rows = 36, cols = 40;
   const vertices: number[] = [], uv: number[] = [], indices: number[] = [];
@@ -516,13 +516,43 @@ function sail(width: number, height: number, canvas: THREE.Texture, canvasNormal
     color: '#fff2d7', roughness: .85, side: THREE.DoubleSide,
   });
   fabric.onBeforeCompile = shader => {
+    shader.uniforms.uBoatTier = tier;
+    shader.uniforms.uMainSail = { value: !jib };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vSailUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSailUv = uv;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vSailUv;')
+      .replace('#include <common>', `#include <common>
+        varying vec2 vSailUv;
+        uniform float uBoatTier;
+        uniform bool uMainSail;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec2 edge = min(vSailUv, 1. - vSailUv);
+        if (uBoatTier >= 3.) {
+          vec3 gold = vec3(1.,.57,.075);
+          vec3 teal = vec3(.012,.16,.18);
+          float border = min(edge.x, edge.y * 2.);
+          float aa = max(.002, fwidth(border));
+          if (uBoatTier >= 5.) diffuseColor.rgb *= vec3(.034,.12,.46);
+          float braid = 1. - smoothstep(.009,.009+aa, min(abs(border-.032),abs(border-.078)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(teal,gold,braid), 1.-smoothstep(.09,.09+aa,border));
+          if (uMainSail && uBoatTier >= 4.) {
+            // Draw in cloth coordinates so the compass billows with the sail.
+            vec2 p = (vSailUv - vec2(.5,.48)) * vec2(1.,2.15);
+            float r = length(p);
+            float blur = max(.003, fwidth(r));
+            vec2 a = abs(p);
+            vec2 b = abs(vec2(p.x+p.y,p.x-p.y)) * .7071;
+            float rays = min(max(a.x,a.y)+3.8*min(a.x,a.y)-.38,
+                             max(b.x,b.y)+3.*min(b.x,b.y)-.285);
+            float ring = abs(r-.245)-.017;
+            float ink = min(rays,ring);
+            vec3 crest = mix(teal,gold,1.-smoothstep(-blur,blur,ink));
+            crest = mix(crest,teal,1.-smoothstep(.058,.058+blur,r));
+            crest = mix(crest,vec3(1.,.86,.39),1.-smoothstep(.031,.031+blur,r));
+            diffuseColor.rgb = mix(diffuseColor.rgb,crest,1.-smoothstep(.015,.015+blur,ink));
+          }
+        }
         float panel = vSailUv.y * 8.;
         float seam = 1. - smoothstep(.01, .018 + fwidth(panel), abs(fract(panel+.5)-.5));
         float hem = 1. - smoothstep(.012, .019, min(edge.x,edge.y));
@@ -548,8 +578,13 @@ function sail(width: number, height: number, canvas: THREE.Texture, canvasNormal
 }
 
 function makeBoat(woodTexture: THREE.Texture, woodNormal: THREE.Texture, canvasTexture: THREE.Texture,
-  canvasNormal: THREE.Texture, sails: AnimatedSail[]): THREE.Group {
+  canvasNormal: THREE.Texture, sails: AnimatedSail[]) {
   const boat = new THREE.Group();
+  const tier = new THREE.Uniform(0);
+  const gold = new THREE.MeshStandardMaterial({
+    color: '#ffca4b', emissive: '#995100', metalness: .68, roughness: .22,
+  });
+  const rails: THREE.Mesh[] = [];
   const wood = new THREE.MeshStandardMaterial({ map: woodTexture, normalMap: woodNormal,
     normalScale: new THREE.Vector2(.4, .4), color: '#ecd2ae', roughness: 0.82 });
   const darkWood = new THREE.MeshStandardMaterial({ map: woodTexture, normalMap: woodNormal,
@@ -618,7 +653,7 @@ function makeBoat(woodTexture: THREE.Texture, woodNormal: THREE.Texture, canvasT
       const z = -4.65 + i / 24 * 8.9;
       rail.push(new THREE.Vector3(side * halfWidth(z), 0.76, z));
     }
-    boat.add(line(rail, '#d2a06b', 0.075));
+    rails.push(line(rail, '#d2a06b', 0.075));
   }
   // Longitudinal planks clip to the curved gunwale.
   for (let i = 0; i < 16; i++) {
@@ -646,7 +681,7 @@ function makeBoat(woodTexture: THREE.Texture, woodNormal: THREE.Texture, canvasT
   mast.castShadow = true;
   boat.add(mast);
   const ropeColor = '#c9b58e';
-  const mainsail = sail(3.25, 5.1, canvasTexture, canvasNormal, sails);
+  const mainsail = sail(3.25, 5.1, canvasTexture, canvasNormal, sails, tier);
   mainsail.position.set(0, 2.18, .1);
   const boomEnd = new THREE.Vector3(3.42, -.08, 0);
   const gaffEnd = new THREE.Vector3(1.72, 6.16, 0);
@@ -655,7 +690,7 @@ function makeBoat(woodTexture: THREE.Texture, woodNormal: THREE.Texture, canvasT
     line([boomEnd, gaffEnd, new THREE.Vector3(0, 6.42, 0)], ropeColor, .016),
     line([boomEnd, new THREE.Vector3(1.4, -.9, 0), new THREE.Vector3(0, -1.39, 0)], ropeColor, .022));
   boat.add(mainsail);
-  const jib = sail(4.1, 6.65, canvasTexture, canvasNormal, sails, true);
+  const jib = sail(4.1, 6.65, canvasTexture, canvasNormal, sails, tier, true);
   jib.position.set(0, 1.38, -.21);
   jib.rotation.y = PI / 2;
   boat.add(jib);
@@ -721,8 +756,27 @@ function makeBoat(woodTexture: THREE.Texture, woodNormal: THREE.Texture, canvasT
       const z = -3 + i * .3;
       upperRail.push(new THREE.Vector3(side * halfWidth(z) * .94, 1.12, z));
     }
-    boat.add(line(upperRail, '#c18e5a', .035));
+    rails.push(line(upperRail, '#c18e5a', .035));
   }
+  boat.add(...rails);
+  const woodRails = rails.map(rail => rail.material);
+  const lanterns = new THREE.Group();
+  const amber = new THREE.MeshBasicMaterial({ color: '#fff0a3', toneMapped: false });
+  for (const side of [-1, 1]) {
+    const lamp = new THREE.Group();
+    lamp.position.set(side * halfWidth(3) * .94, 1.12, 3);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(.055, .08, .4, 8), gold);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(.19, .13, .1, 8), gold);
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(.17, .14, .34, 8), amber);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(.24, .19, 8), gold);
+    base.position.y = .2;
+    glass.position.y = .42;
+    cap.position.y = .685;
+    lamp.add(post, base, glass, cap);
+    lanterns.add(lamp);
+  }
+  lanterns.visible = false;
+  boat.add(lanterns);
   const coil: THREE.Vector3[] = [];
   for (let i = 0; i <= 96; i++) {
     const a = i * TAU / 24, r = .09 + .002 * i;
@@ -732,7 +786,13 @@ function makeBoat(woodTexture: THREE.Texture, woodNormal: THREE.Texture, canvasT
   boat.add(line(coil, ropeColor, .022));
   const compass = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, .055, 16), brass);
   compass.position.set(-.6, 1.29, 1.65); boat.add(compass);
-  return boat;
+  function setBoatTier(value: number): void {
+    if (tier.value === value) return;
+    tier.value = value;
+    rails.forEach((rail, i) => { rail.material = value >= 1 ? gold : woodRails[i]; });
+    lanterns.visible = value >= 2;
+  }
+  return { boat, setBoatTier };
 }
 
 function makeChest(woodTexture: THREE.Texture): THREE.Group {
@@ -834,6 +894,7 @@ export class TreasureWorld {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(48, 1, 0.1, 1800);
   readonly boat: THREE.Group;
+  readonly setBoatTier: (tier: number) => void;
   readonly chest: THREE.Group;
   private readonly fronds: AnimatedFrond[] = [];
   private readonly sails: AnimatedSail[] = [];
@@ -1273,7 +1334,9 @@ export class TreasureWorld {
         detailPairs.push({ high: ridge, low: lowRidge });
       }
     }
-    this.boat = makeBoat(wood, woodNormal, canvas, canvasNormal, this.sails);
+    const vessel = makeBoat(wood, woodNormal, canvas, canvasNormal, this.sails);
+    this.boat = vessel.boat;
+    this.setBoatTier = vessel.setBoatTier;
     this.boat.position.set(0, 0, 30);
     this.scene.add(this.boat);
     this.chest = makeChest(wood);

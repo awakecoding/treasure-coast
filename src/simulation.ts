@@ -30,7 +30,14 @@ export const ISLANDS: Island[] = [
 export const HOME: Point = { x: 0, z: 32 };
 export const VAULT: Point = { x: -4, z: -7 };
 export const VAULT_VALUE = 500;
-export const maxHull = (state: GameState): number => 100 + state.hullUpgrade * 40;
+export const SAIL_COST = 100;
+export const BOAT_REWARDS = [
+  { coins: 80, name: 'Gold rails' },
+  { coins: 230, name: 'Amber lanterns' },
+  { coins: 470, name: 'Gilded sail borders' },
+  { coins: 970, name: 'Star Compass crest' },
+  { coins: 1940, name: 'Royal blue sails' },
+];
 export const cacheAt = (island: Island): Point => ({ x: island.landmarkX + 5, z: island.landmarkZ });
 export const distance = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -45,13 +52,11 @@ export interface GameState {
   trim: number;
   island: IslandId | null;
   landmarkReached?: boolean;
-  hull: number;
   cargo: number;
   bank: number;
   found: IslandId[];
   vaultFound: boolean;
   sailUpgrade: number;
-  hullUpgrade: number;
   voyage: number;
   muted: boolean;
   reducedMotion: boolean;
@@ -60,9 +65,20 @@ export interface GameState {
 export function newGame(): GameState {
   return {
     version: 1, mode: 'sea', position: { ...HOME }, boat: { ...HOME }, heading: 0, speed: 0,
-    sailing: false, trim: 0, island: null, hull: 100, cargo: 0, bank: 0, found: [], vaultFound: false,
-    sailUpgrade: 0, hullUpgrade: 0, voyage: 1, muted: false, reducedMotion: false,
+    sailing: false, trim: 0, island: null, cargo: 0, bank: 0, found: [], vaultFound: false,
+    sailUpgrade: 0, voyage: 1, muted: false, reducedMotion: false,
   };
+}
+
+// Count treasure aboard immediately and keep the value of fitted upgrades.
+export function wealth(state: GameState): number {
+  return state.bank + state.cargo + state.sailUpgrade * SAIL_COST;
+}
+
+export function boatTier(state: GameState): number {
+  const coins = wealth(state);
+  const next = BOAT_REWARDS.findIndex(reward => coins < reward.coins);
+  return next < 0 ? BOAT_REWARDS.length : next;
 }
 
 export function nextTarget(state: GameState): Island | null {
@@ -118,31 +134,29 @@ export function dig(state: GameState): Result {
 
 export function bankHaul(state: GameState): Result {
   if (state.mode !== 'sea' || distance(state.position, HOME) > 16) return fail(state, 'Return to the home harbor to bank your haul.');
-  return { state: { ...state, bank: state.bank + state.cargo, cargo: 0, hull: maxHull(state), sailing: false, trim: 0, speed: 0 },
-    message: `Banked ${state.cargo} coins. The harbor crew repaired your boat.`, success: true };
+  return { state: { ...state, bank: state.bank + state.cargo, cargo: 0, sailing: false, trim: 0, speed: 0 },
+    message: `Banked ${state.cargo} coins.`, success: true };
 }
 
-export function upgrade(state: GameState, kind: 'sail' | 'hull'): Result {
+export function upgradeSails(state: GameState): Result {
   if (state.mode !== 'sea' || distance(state.position, HOME) > 16) return fail(state, 'Upgrades are available at the home harbor.');
-  const cost = kind === 'sail' ? 100 : 140;
-  if (state[`${kind}Upgrade`] >= 1) return fail(state, 'This upgrade is already fitted.');
-  if (state.bank < cost) return fail(state, `You need ${cost} banked coins.`);
-  const updated = { ...state, bank: state.bank - cost, [`${kind}Upgrade`]: 1 };
-  if (kind === 'hull') updated.hull = maxHull(updated);
-  return { state: updated, message: kind === 'sail' ? 'New sails catch more wind.' : 'Reinforced hull fitted.', success: true };
+  if (state.sailUpgrade) return fail(state, 'This upgrade is already fitted.');
+  if (state.bank < SAIL_COST) return fail(state, `You need ${SAIL_COST} banked coins.`);
+  return { state: { ...state, bank: state.bank - SAIL_COST, sailUpgrade: 1 },
+    message: 'New sails catch more wind.', success: true };
 }
 
 export function rescue(state: GameState): Result {
   const lost = Math.floor(state.cargo / 2);
   return { state: { ...state, mode: 'sea', position: { ...HOME }, boat: { ...HOME }, island: null, landmarkReached: false,
-    speed: 0, sailing: false, trim: 0, hull: maxHull(state), cargo: state.cargo - lost },
+    speed: 0, sailing: false, trim: 0, cargo: state.cargo - lost },
     message: `The harbor crew towed you home. ${lost} coins were lost overboard.`, success: true };
 }
 
 export function replay(state: GameState): Result {
   if (!state.vaultFound || state.cargo > 0) return fail(state, 'Find the vault and bank your haul before starting a new voyage.');
   const fresh = newGame();
-  return { state: { ...fresh, bank: state.bank, sailUpgrade: state.sailUpgrade, hullUpgrade: state.hullUpgrade,
-    hull: maxHull(state), voyage: state.voyage + 1, muted: state.muted, reducedMotion: state.reducedMotion },
-    message: 'The caches are hidden again. Your bank and upgrades remain.', success: true };
+  return { state: { ...fresh, bank: state.bank, sailUpgrade: state.sailUpgrade,
+    voyage: state.voyage + 1, muted: state.muted, reducedMotion: state.reducedMotion },
+    message: 'The caches are hidden again. Your bank and boat fittings remain.', success: true };
 }

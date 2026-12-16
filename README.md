@@ -2,11 +2,18 @@
 
 Sail toward any island to land automatically, then follow the landmark clue
 on foot. Walk into the water to leave from that shore. Carry the finds home
-to bank them and buy upgrades. The southern
-storm wears down the hull while underway; ordinary landings cause no damage. A harbor
+to bank them and buy faster sails. There are no opponents or boat damage,
+even in the bigger southern swells. A harbor
 tow is always available from Pause, at the cost of half the unbanked haul.
 Three map fragments reveal the hidden vault. Bank the vault haul to replay
-while keeping your bank and upgrades.
+while keeping your bank, sails and decorations.
+
+Your boat dresses up automatically as you collect coins: gold rails at 80,
+amber lanterns at 230, gilded sail borders at 470, a Star Compass crest at
+970 and royal blue sails at 1,940. The harbor shows your next reward.
+Treasure aboard counts right away, but a tow can cost you unbanked coins.
+Banking your haul secures the decorations; buying faster sails keeps them.
+Older saves get the 140 coins spent on a reinforced hull back automatically.
 
 ## Play
 
