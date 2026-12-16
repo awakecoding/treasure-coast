@@ -17,6 +17,8 @@ Older saves get the 140 coins spent on a reinforced hull back automatically.
 
 ## Play
 
+[Play Treasure Coast on GitHub Pages](https://awakecoding.github.io/treasure-coast/).
+
 For development, install Node.js 22, then run from the project root:
 
 ```powershell
@@ -34,9 +36,7 @@ python -m http.server 4319 --bind 127.0.0.1 --directory dist
 
 Open `http://127.0.0.1:4319/`. If that port is in use, choose another port.
 HTTP is required; do not open the file directly.
-No account or network service is needed after loading. The `dist` contents
-can also be hosted at a GitHub Pages project subpath such as
-`/treasure-coast/`; no publication is performed by this project.
+No account or network service is needed after loading.
 
 - **Touch:** hold the thumb stick forward or back to move, and left or right
   to turn. Release it to stop. Drag the scene to look around ashore.
@@ -70,8 +70,8 @@ can also be hosted at a GitHub Pages project subpath such as
   safety pause. Pause and Chart always suspend play until explicitly closed.
 
   Existing saves continue to use their original local database name. Browser
-  storage is tied to its origin, so a future GitHub Pages site will not
-  automatically receive saves from localhost.
+  storage is tied to its origin, so the GitHub Pages site does not share
+  saves with localhost.
 
 If a save is damaged the game attempts its last good backup. If neither copy
 is readable, the original is left untouched until you explicitly reset it in
@@ -91,6 +91,13 @@ This is a WebGL approximation, not an FFT ocean or fluid simulation.
 See `CREDITS.md` and the generated `dist\licenses\` directory for asset provenance
 and dependency license information.
 The name and other release rights should be reviewed before any public release.
+
+## Publishing
+
+The [GitHub Pages workflow](.github/workflows/pages.yml) tests and builds
+pull requests targeting `master` without publishing them. Each push to
+`master` (including a merged pull request) publishes `dist` after the tests
+and build pass. The repository's Pages source is **GitHub Actions**.
 
 ## Browser checks
 
