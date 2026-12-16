@@ -1,4 +1,4 @@
-import { ISLANDS, maxHull, type GameState } from './simulation';
+import { ISLANDS, type GameState } from './simulation';
 
 function validSave(value: unknown): value is GameState {
   if (!value || typeof value !== 'object') return false;
@@ -18,13 +18,25 @@ function validSave(value: unknown): value is GameState {
       !Array.isArray(s.found) || !s.found.every(id => ids.includes(id)) || new Set(s.found).size !== s.found.length ||
       typeof s.vaultFound !== 'boolean' || (s.vaultFound && s.found.length !== 3) ||
       typeof s.muted !== 'boolean' || typeof s.reducedMotion !== 'boolean') return false;
-  if ((s.mode === 'sea' && s.island !== null) || (s.mode === 'land' && !ids.includes(String(s.island)))) return false;
-  for (const key of ['cargo', 'bank', 'sailUpgrade', 'hullUpgrade', 'voyage', 'hull']) {
+  if (s.landmarkReached !== undefined && typeof s.landmarkReached !== 'boolean') return false;
+  if ((s.mode === 'sea' && (s.island !== null || s.landmarkReached)) ||
+      (s.mode === 'land' && !ids.includes(String(s.island)))) return false;
+  for (const key of ['cargo', 'bank', 'sailUpgrade', 'voyage']) {
     if (typeof s[key] !== 'number' || !Number.isFinite(s[key]) || (s[key] as number) < 0) return false;
   }
-  return Number.isInteger(s.cargo) && Number.isInteger(s.bank) &&
-    [0, 1].includes(s.sailUpgrade as number) && [0, 1].includes(s.hullUpgrade as number) &&
-    Number.isInteger(s.voyage) && (s.voyage as number) >= 1 && (s.hull as number) <= maxHull(value as GameState);
+  if ('hull' in s || 'hullUpgrade' in s) {
+    if ((s.hullUpgrade !== 0 && s.hullUpgrade !== 1) || typeof s.hull !== 'number' ||
+        !Number.isFinite(s.hull) || s.hull < 0 || s.hull > 100 + 40 * s.hullUpgrade) return false;
+  }
+  return Number.isInteger(s.cargo) && Number.isInteger(s.bank) && [0, 1].includes(s.sailUpgrade as number) &&
+    Number.isInteger(s.voyage) && (s.voyage as number) >= 1;
+}
+
+function restoreVoyage(save: GameState & { hull?: number; hullUpgrade?: number }): GameState {
+  // Dropping the old purchase flag makes the refund a one-time migration.
+  const { hull, hullUpgrade, ...state } = save;
+  if (hullUpgrade) state.bank += 140;
+  return state;
 }
 
 export class GameStore {
@@ -47,8 +59,8 @@ export class GameStore {
       const current = store.get('current');
       const backup = store.get('backup');
       tx.oncomplete = () => {
-        if (validSave(current.result)) resolve({ save: current.result, recovered: false, damaged: false });
-        else if (validSave(backup.result)) resolve({ save: backup.result, recovered: true, damaged: false });
+        if (validSave(current.result)) resolve({ save: restoreVoyage(current.result), recovered: false, damaged: false });
+        else if (validSave(backup.result)) resolve({ save: restoreVoyage(backup.result), recovered: true, damaged: false });
         else resolve({ save: null, recovered: false, damaged: current.result !== undefined || backup.result !== undefined });
       };
       tx.onerror = () => reject(tx.error ?? new Error('Cannot read local voyage'));

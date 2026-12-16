@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bankHaul, cacheAt, dig, ISLANDS, newGame, replay, rescue, upgrade, VAULT } from './simulation';
-import { resolveSeaPosition, sailingStep, walkStep } from './sailing';
+import { bankHaul, boatTier, cacheAt, dig, ISLANDS, landmarkAt, newGame, replay, rescue, shoreSearch, upgradeSails, VAULT } from './simulation';
+import { resolveSeaPosition, sailPlan, sailingStep, walkStep } from './sailing';
 import { nearestShorePoint, shoreDistance, shorePoint, shoreRadius, terrainHeight } from './shoreline';
 import { waveHeight } from './waves';
 
@@ -39,10 +39,10 @@ describe('expedition rules', () => {
       const radius = shoreRadius(island, angle);
       expect(terrainHeight(Math.cos(angle) * radius, Math.sin(angle) * radius, 1)).toBeCloseTo(0, 3);
     }
-    const old = { ...newGame(), position: { ...island }, boat: { ...island }, hull: 81, cargo: 80, found: ['rocks' as const] };
+    const old = { ...newGame(), position: { ...island }, boat: { ...island }, cargo: 80, found: ['rocks' as const] };
     const safe = resolveSeaPosition(old);
     expect(shoreDistance(island, safe.position)).toBeGreaterThan(6.18);
-    expect([safe.hull, safe.cargo, safe.found]).toEqual([81, 80, ['rocks']]);
+    expect([safe.cargo, safe.found]).toEqual([80, ['rocks']]);
   });
   it('catches a long grazing sweep even when both endpoints are offshore', () => {
     const island = ISLANDS[0];
@@ -75,26 +75,79 @@ describe('expedition rules', () => {
     expect(stopped.position).toEqual(moving.position);
     expect(sailingStep(start, .5, 0, -1).position.z).toBeGreaterThan(start.position.z);
   });
-  it('preserves southern storm wear without damaging the hull on landing', () => {
-    const storm = { ...newGame(), position: { x: 0, z: -175 }, boat: { x: 0, z: -175 }, speed: 5, hull: 81 };
-    expect(sailingStep(storm, 1, 0, 1).hull).toBeLessThan(81);
-    const island = ISLANDS[0], position = shorePoint(island, { x: 0, z: 40 }, 9.5);
-    const landed = sailingStep({ ...newGame(), position, boat: position, speed: 12, hull: 81 }, 1, 0, 1);
-    expect(landed.mode).toBe('land');
-    expect(landed.hull).toBe(81);
+  it('keeps sailing through southern swells even from a stranded legacy voyage', () => {
+    const position = { x: 0, z: -175 };
+    const stranded = { ...newGame(), position, boat: position, hull: 0, cargo: 80 };
+    const moving = sailingStep(stranded, 1, 0, 1);
+    expect(moving.sailing).toBe(true);
+    expect(moving.position.z).toBeLessThan(-175);
+    expect(moving.cargo).toBe(80);
+  });
+  it('rewards matching trim and sailing across the wind', () => {
+    const start = newGame();
+    const { windFrom } = sailPlan(start.position, 0, 0, 'Auto');
+    const reach = { ...start, heading: windFrom + Math.PI / 2 };
+    const auto = sailingStep(reach, .5, 0, 1);
+    const matched = sailingStep(reach, .5, 0, 1, 0, 'Reach');
+    const tight = sailingStep(reach, .5, 0, 1, 0, 'Close');
+    expect(matched.speed).toBeGreaterThan(auto.speed);
+    expect(auto.speed).toBeGreaterThan(tight.speed);
+    expect(tight.trim).toBeLessThan(auto.trim);
+    const headwind = sailingStep({ ...start, heading: windFrom }, .5, 0, 1);
+    expect(headwind.speed).toBeGreaterThan(0);
+    expect(headwind.speed).toBeLessThan(auto.speed * .6);
+    const run = sailingStep({ ...start, heading: windFrom + Math.PI }, .5, 0, 1);
+    expect(run.trim).toBeGreaterThan(auto.trim);
+    expect(run.speed).toBeGreaterThan(headwind.speed);
+  });
+  it('changes wind and tidal set over time without moving a stopped boat', () => {
+    const start = newGame();
+    const ebb = sailingStep(start, .5, 0, 1, 0);
+    const flood = sailingStep(start, .5, 0, 1, 20);
+    expect(ebb.position.x).toBeLessThan(start.position.x);
+    expect(flood.position.x).toBeGreaterThan(start.position.x);
+    expect(ebb.speed).not.toBeCloseTo(flood.speed, 2);
+    expect(sailingStep(start, .5, 0, 0, 20).position).toEqual(start.position);
   });
   it('moves a coherent wave field with time and damps it near shore', () => {
     const first = waveHeight(40, 35, 1);
     expect(waveHeight(40, 35, 2)).not.toBeCloseTo(first, 4);
     expect(Math.abs(waveHeight(40, 35, 1) - waveHeight(40.001, 35, 1))).toBeLessThan(.001);
-    let shoreEnergy = 0, seaEnergy = 0;
+    let shoreEnergy = 0, seaEnergy = 0, stormEnergy = 0;
     for (let i = 0; i < 1000; i++) {
       shoreEnergy += waveHeight(0, -5, i * .2) ** 2;
       seaEnergy += waveHeight(80, 35, i * .2) ** 2;
+      stormEnergy += waveHeight(80, -210, i * .2) ** 2;
       expect(Math.abs(waveHeight(80, 35, i * .2))).toBeLessThan(1.3);
     }
     expect(Math.sqrt(shoreEnergy / seaEnergy)).toBeGreaterThan(.25);
     expect(Math.sqrt(shoreEnergy / seaEnergy)).toBeLessThan(.45);
+    expect(Math.sqrt(stormEnergy / seaEnergy)).toBeGreaterThan(1.3);
+  });
+  it('blocks the straight beach shortcut and resets the landmark after departure or tow', () => {
+    const island = ISLANDS[0];
+    const beach = { ...newGame(), mode: 'land' as const, island: island.id, position: { x: 1, z: 8 } };
+    const shortcut = walkStep(beach, { x: 0, z: -9 });
+    expect(shortcut.position).toEqual(cacheAt(island));
+    expect(dig(shortcut).success).toBe(false);
+    expect(shoreSearch(shortcut, island)?.inArea).toBe(false);
+    const trail = walkStep(shortcut, { x: -5, z: 0 });
+    expect(trail.landmarkReached).toBe(true);
+    expect(walkStep(trail, { x: 0, z: 25 }).landmarkReached).toBe(false);
+    expect(rescue(trail).state.landmarkReached).toBe(false);
+  });
+  it('counts net eastward paces and allows misses in the broader search area', () => {
+    const island = ISLANDS[0];
+    const atPalms = walkStep({ ...newGame(), mode: 'land', island: island.id, position: landmarkAt(island) }, { x: 0, z: 0 });
+    const east = walkStep(atPalms, { x: 3, z: 0 });
+    expect(shoreSearch(east, island)).toMatchObject({ inArea: true, paces: '3 paces east' });
+    expect(dig(east)).toMatchObject({ success: false, state: east });
+    const detour = walkStep(east, { x: -2, z: -4 });
+    expect(shoreSearch(detour, island)).toMatchObject({ inArea: false, paces: '1 pace east' });
+    const back = walkStep(detour, { x: -2, z: 0 });
+    expect(shoreSearch(back, island)?.paces).toBe('1 pace west');
+    const glint = walkStep(east, { x: 2, z: 0 });
+    expect(dig(glint)).toMatchObject({ success: true, state: { cargo: 80 } });
   });
   it('requires an accurate shore dig and reveals the vault only after all three caches', () => {
     let state = newGame();
@@ -102,31 +155,44 @@ describe('expedition rules', () => {
     for (const island of ISLANDS) {
       state = { ...state, mode: 'land', island: island.id, position: { ...island.beach } };
       expect(dig(state).success).toBe(false);
-      state = dig({ ...state, position: cacheAt(island) }).state;
+      expect(dig({ ...state, position: cacheAt(island) }).success).toBe(false);
+      state = walkStep({ ...state, position: landmarkAt(island) }, { x: .1, z: 0 });
+      state = dig(walkStep(state, { x: 4.9, z: 0 })).state;
+      expect(boatTier(state)).toBe(state.found.length);
+      expect(shoreSearch(state, island)).toBeNull();
     }
     expect(state.cargo).toBe(470);
     expect(state.found).toHaveLength(3);
-    state = dig({ ...state, island: 'cove', position: VAULT }).state;
+    state = { ...state, island: 'cove', position: VAULT };
+    expect(dig(state).success).toBe(false);
+    state = walkStep(state, { x: 0, z: 6 });
+    state = walkStep(state, { x: 0, z: -6 });
+    expect(shoreSearch(state, ISLANDS[0])).toMatchObject({ vault: true, paces: '6 paces north' });
+    state = dig(state).state;
     expect(state.vaultFound).toBe(true);
     expect(state.cargo).toBe(970);
+    expect(boatTier(state)).toBe(4);
     expect(dig(state).success).toBe(false);
   });
-  it('banks and upgrades only at harbor and preserves upgrades on replay', () => {
-    let state = { ...newGame(), cargo: 200 };
+  it('keeps boat decorations through banking, buying sails and replay', () => {
+    let state = { ...newGame(), cargo: 970 };
     expect(bankHaul({ ...state, position: { x: 80, z: 0 } }).success).toBe(false);
     state = bankHaul(state).state;
-    expect([state.bank, state.cargo]).toEqual([200, 0]);
-    state = upgrade(state, 'sail').state;
-    expect([state.bank, state.sailUpgrade]).toEqual([100, 1]);
-    expect(upgrade(state, 'sail').success).toBe(false);
+    expect([state.bank, state.cargo, boatTier(state)]).toEqual([970, 0, 4]);
+    expect(upgradeSails({ ...state, position: { x: 80, z: 0 } }).success).toBe(false);
+    state = upgradeSails(state).state;
+    expect([state.bank, state.sailUpgrade, boatTier(state)]).toEqual([870, 1, 4]);
+    expect(upgradeSails(state).success).toBe(false);
     expect(replay(state).success).toBe(false);
     state = replay({ ...state, vaultFound: true }).state;
-    expect([state.bank, state.sailUpgrade, state.voyage]).toEqual([100, 1, 2]);
+    expect([state.bank, state.sailUpgrade, state.voyage, boatTier(state)]).toEqual([870, 1, 2, 4]);
+    expect(boatTier({ ...state, cargo: 969 })).toBe(4);
+    expect(boatTier({ ...state, cargo: 970 })).toBe(5);
   });
   it('offers a rescue without losing banked coins', () => {
-    const state = { ...newGame(), hull: 70, cargo: 80, bank: 90 };
+    const state = { ...newGame(), cargo: 80, bank: 90 };
     const recovered = rescue(state).state;
-    expect([recovered.cargo, recovered.bank, recovered.hull]).toEqual([40, 90, 100]);
+    expect([recovered.cargo, recovered.bank]).toEqual([40, 90]);
     expect(recovered.position).toEqual({ x: 0, z: 32 });
   });
 });

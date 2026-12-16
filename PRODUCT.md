@@ -22,6 +22,7 @@ bank their haul and improve their vessel.
 
 ## Product Principles
 
-- Seamanship, observation and risk guide each journey.
+- Seamanship, observation and curiosity guide each journey, without combat or damage.
+- Treasure makes the boat visibly more ornate as the player explores.
 - Clues point to tangible locations rather than menu choices.
 - Players can always recover and return to port.

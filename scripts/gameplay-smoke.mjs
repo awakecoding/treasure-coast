@@ -61,11 +61,12 @@ async function lookAt(target) {
     const n = await nav();
     const desired = Math.atan2(target.x - n.x, -(target.z - n.z));
     const difference = delta(desired, n.heading);
-    if (Math.abs(difference) < .06) return;
+    if (Math.abs(difference) < .025) return;
     await down(3, 170, 410);
     await move(3, 170 + Math.max(-120, Math.min(120, difference / .004)), 410);
     await up(3);
-    await page.waitForTimeout(100);
+    await page.waitForFunction(heading =>
+      JSON.parse(document.querySelector('.world').dataset.navigation).heading !== heading, n.heading);
   }
   throw new Error('Could not aim while ashore');
 }
@@ -73,17 +74,13 @@ async function walkTo(target, expectSea = false) {
   await lookAt(target);
   const p = await stick();
   await down(1, p.x, p.y - p.r);
-  const deadline = Date.now() + 90000;
-  while (Date.now() < deadline) {
-    const n = await nav();
-    if ((expectSea && n.mode === 'sea') || (!expectSea && dist(n, target) < 1.8)) {
-      await up(1);
-      return;
-    }
-    assert.equal(n.mode, 'land', 'walk stayed ashore until the intended exit');
-    await page.waitForTimeout(100);
-  }
-  throw new Error(`Timed out walking: ${JSON.stringify(await nav())}`);
+  await page.waitForFunction(({ target, expectSea }) => {
+    const n = JSON.parse(document.querySelector('.world').dataset.navigation);
+    return n.mode === 'sea' || (!expectSea && Math.hypot(n.x - target.x, n.z - target.z) < .75);
+  }, { target, expectSea }, { timeout: 90000 });
+  await up(1);
+  const end = await nav();
+  assert.equal(end.mode, expectSea ? 'sea' : 'land', `walking to ${JSON.stringify(target)} ended at ${JSON.stringify(end)}`);
 }
 async function readSave() {
   await page.getByRole('button', { name: 'Pause', exact: true }).tap();
@@ -119,7 +116,16 @@ async function leaveToward(island, target) {
 }
 async function visit(island, next) {
   await driveTo(island.center, true, island.name);
+  assert.ok(await page.locator('#action').isDisabled(), 'digging waits for the landmark');
+  await walkTo({ x: island.cache.x - 5, z: island.cache.z });
+  assert.match(await page.locator('#paces').textContent(), /pace/, 'finding the landmark starts pace tracking');
+  if (island === islands[0]) {
+    assert.equal((await readSave()).landmarkReached, true);
+    await page.reload({ waitUntil: 'networkidle' });
+    assert.match(await page.locator('#paces').textContent(), /pace/, 'the active clue survives reload');
+  }
   await walkTo(island.cache);
+  assert.ok(await page.locator('#action.search-ready').isVisible(), 'search area highlights Dig');
   await page.getByRole('button', { name: 'Dig', exact: true }).tap();
   await page.getByRole('status').getByText(/A chest!/).waitFor();
   await leaveToward(island, next);
@@ -153,7 +159,9 @@ try {
   await visit(islands[1], islands[2].center);
   await visit(islands[2], islands[0].center);
   await driveTo(islands[0].center, true, 'vault island');
+  await walkTo({ x: -4, z: -1 });
   await walkTo({ x: -4, z: -7 });
+  assert.match(await page.locator('#paces').textContent(), /north/);
   await page.getByRole('button', { name: 'Dig', exact: true }).tap();
   await page.getByRole('status').getByText(/hidden vault/i).waitFor();
   await leaveToward(islands[0], { x: 0, z: 32 });
@@ -164,12 +172,14 @@ try {
   assert.equal(saved.cargo, 0);
   await page.getByRole('button', { name: 'Harbor', exact: true }).tap();
   await page.getByRole('button', { name: 'Faster sails · 100 coins' }).tap();
-  await page.getByRole('button', { name: 'Reinforced hull · 140 coins' }).tap();
+  assert.match(await page.locator('.voyage-log').innerText(), /Gold rails.*Amber lanterns.*Gilded sail borders.*Star Compass crest/);
+  assert.equal(await page.locator('#bank').innerText(), '870');
   await page.getByRole('button', { name: 'Begin another voyage' }).tap();
   saved = await readSave();
-  assert.deepEqual([saved.voyage, saved.bank, saved.found.length, saved.sailUpgrade, saved.hullUpgrade], [2, 730, 0, 1, 1]);
+  assert.deepEqual([saved.voyage, saved.bank, saved.found.length, saved.sailUpgrade], [2, 870, 0, 1]);
+  assert.ok(!('hull' in saved) && !('hullUpgrade' in saved));
   assert.deepEqual(errors, []);
-  console.log('Touch hold and release, rotation, automatic transitions, all caches, vault, bank, upgrades, reload and replay passed.');
+  console.log('Touch hold and release, rotation, automatic transitions, all caches, vault, bank, decorations, reload and replay passed.');
 } finally {
   await context.close();
   await browser.close();

@@ -1,14 +1,23 @@
 # Treasure Coast
 
 Sail toward any island to land automatically, then follow the landmark clue
-on foot. Walk into the water to leave from that shore. Dig where the signal
-is strongest. Carry the finds home to bank them and buy upgrades. The southern
-storm wears down the hull while underway; ordinary landings cause no damage. A harbor
+on foot. Walk into the water to leave from that shore. Carry the finds home
+to bank them and buy faster sails. There are no opponents or boat damage,
+even in the bigger southern swells. A harbor
 tow is always available from Pause, at the cost of half the unbanked haul.
 Three map fragments reveal the hidden vault. Bank the vault haul to replay
-while keeping your bank and upgrades.
+while keeping your bank, sails and decorations.
+
+Your boat dresses up automatically as you collect coins: gold rails at 80,
+amber lanterns at 230, gilded sail borders at 470, a Star Compass crest at
+970 and royal blue sails at 1,940. The harbor shows your next reward.
+Treasure aboard counts right away, but a tow can cost you unbanked coins.
+Banking your haul secures the decorations; buying faster sails keeps them.
+Older saves get the 140 coins spent on a reinforced hull back automatically.
 
 ## Play
+
+[Play Treasure Coast on GitHub Pages](https://awakecoding.github.io/treasure-coast/).
 
 For development, install Node.js 22, then run from the project root:
 
@@ -27,17 +36,28 @@ python -m http.server 4319 --bind 127.0.0.1 --directory dist
 
 Open `http://127.0.0.1:4319/`. If that port is in use, choose another port.
 HTTP is required; do not open the file directly.
-No account or network service is needed after loading. The `dist` contents
-can also be hosted at a GitHub Pages project subpath such as
-`/treasure-coast/`; no publication is performed by this project.
+No account or network service is needed after loading.
 
 - **Touch:** hold the thumb stick forward or back to move, and left or right
   to turn. Release it to stop. Drag the scene to look around ashore.
 - **Keyboard:** hold W/S or the up/down arrows to move, A/D or left/right
   arrows to turn, and release to stop. Escape opens Pause. The visible arrows
   also work with a mouse or pointer.
+- **Treasure hunt:** follow Warmer/Colder to the landmark first. At Twin Palm
+  Cove, walk between the red-banded palms. When the clue changes, use your
+  compass heading and pace count to follow it. Paces measure how far east
+  or north you are from the landmark, not how far you have walked.
+  A gold Dig button means you are in the search area, not necessarily on
+  the chest. Look for gold flecks in the sand and dig beside them.
+  Leaving the island resets the trail, not your collected treasure.
 - Sailing into any shore lands automatically. Walk into the water to return
-  to the boat. Use Dig ashore and Bank or Harbor near the home harbor.
+  to the boat. Use Bank or Harbor near the home harbor.
+- **Wind and trim:** the trim button shows where the wind comes from, its
+  strength, and your boat speed. Auto follows the wind. Tap the button or
+  press **T** to cycle Auto, Close, Reach and Run. Matching the suggested
+  setting manually is faster: use Close toward the wind, Reach across it,
+  and Run with it behind you. A headwind slows you without stranding you.
+  Currents push you off course while moving, but not when stopped.
 - Use Chart for bearings and Pause for sound, reduced motion and harbor tow.
   Settings and the voyage are saved in browser-local storage when available.
 - The north-up minimap stays visible while sailing and walking. Its shoreline
@@ -50,8 +70,8 @@ can also be hosted at a GitHub Pages project subpath such as
   safety pause. Pause and Chart always suspend play until explicitly closed.
 
   Existing saves continue to use their original local database name. Browser
-  storage is tied to its origin, so a future GitHub Pages site will not
-  automatically receive saves from localhost.
+  storage is tied to its origin, so the GitHub Pages site does not share
+  saves with localhost.
 
 If a save is damaged the game attempts its last good backup. If neither copy
 is readable, the original is left untouched until you explicitly reset it in
@@ -63,13 +83,21 @@ With Node.js 22 installed, run `npm ci`, then `npm run build`. The deployable
 site is in `dist`. Run `npm test` for the deterministic expedition rules.
 The `?quality=low` URL option reduces rendering cost; `?quality=high`
 disables the automatic quality fallback. Actual device performance varies.
-The sea uses six shared directional wave modes with sharper crests, wind-ripple
-normals and shape-driven foam/glints. The boat samples the same wave field.
+The sea uses six directional wave modes with stronger southern swells,
+wind ripples, refracted shallows and crest foam. The boat samples the same
+wave field. High detail adds planar reflections to the shared HDR sky.
 This is a WebGL approximation, not an FFT ocean or fluid simulation.
 
 See `CREDITS.md` and the generated `dist\licenses\` directory for asset provenance
 and dependency license information.
 The name and other release rights should be reviewed before any public release.
+
+## Publishing
+
+The [GitHub Pages workflow](.github/workflows/pages.yml) tests and builds
+pull requests targeting `master` without publishing them. Each push to
+`master` (including a merged pull request) publishes `dist` after the tests
+and build pass. The repository's Pages source is **GitHub Actions**.
 
 ## Browser checks
 
