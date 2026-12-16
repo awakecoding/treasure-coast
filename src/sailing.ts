@@ -1,7 +1,65 @@
-import { ISLANDS, LANDMARK_RADIUS, distance, landmarkAt, shoreTarget, type GameState, type Point } from './simulation';
-import { shoreDistance, shorePoint } from './shoreline';
+import { HOME, ISLANDS, LANDMARK_RADIUS, SEA, distance, landmarkAt, shoreTarget, type GameState, type Island, type Point } from './simulation';
+import { nearestShorePoint, shoreDistance, shorePoint } from './shoreline';
 
 const HULL_CLEARANCE = 6.2;
+export function edgeWarning(p: Point): string {
+  const vertical = p.z <= SEA.north + 12 ? 'south' : p.z >= SEA.south - 12 ? 'north' : '';
+  const horizontal = p.x <= SEA.west + 12 ? 'east' : p.x >= SEA.east - 12 ? 'west' : '';
+  return vertical + horizontal;
+}
+
+// The ring clears the widest headland, hull and a margin for tidal drift.
+const buoys = ISLANDS.flatMap(island => Array.from({ length: 16 }, (_, i) => ({
+  x: island.x + 32 * Math.cos(i * Math.PI / 8),
+  z: island.z + 32 * Math.sin(i * Math.PI / 8),
+}))).filter(p => p.x >= SEA.west && p.x <= SEA.east && p.z >= SEA.north && p.z <= SEA.south);
+
+export function plotCourse(from: Point, destination: Island | null): Point[] {
+  const goal = destination ? nearestShorePoint(destination, from) : HOME;
+  const obstacles = ISLANDS.filter(island => island !== destination);
+  const clear = (a: Point, b: Point) => {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    return obstacles.every(island => {
+      const t = Math.max(0, Math.min(1, ((island.x - a.x) * dx + (island.z - a.z) * dz) /
+        Math.max(.001, dx * dx + dz * dz)));
+      return Math.hypot(a.x + dx * t - island.x, a.z + dz * t - island.z) >= 29;
+    });
+  };
+  const departure = obstacles.find(island => distance(from, island) < 29);
+  const angle = departure ? Math.atan2(from.z - departure.z, from.x - departure.x) : 0;
+  const start = departure ? {
+    x: departure.x + 32 * Math.cos(angle),
+    z: Math.max(SEA.north, departure.z + 32 * Math.sin(angle)),
+  } : from;
+  const route: Point[] = departure ? [start] : [];
+  if (clear(start, goal)) return [...route, goal];
+
+  // Shortest visible legs around the intervening islands.
+  const points = [start, goal, ...buoys];
+  const costs = points.map(() => Infinity);
+  const previous = new Map<number, number>();
+  const pending = new Set(points.keys());
+  costs[0] = 0;
+  while (pending.size) {
+    let best = -1;
+    for (const i of pending) if (best < 0 || costs[i] < costs[best]) best = i;
+    if (!Number.isFinite(costs[best])) break;
+    if (best === 1) {
+      const legs = [];
+      for (let i = 1; i !== 0; i = previous.get(i)!) legs.push(points[i]);
+      return route.concat(legs.reverse());
+    }
+    pending.delete(best);
+    for (const i of pending) {
+      const cost = costs[best] + distance(points[best], points[i]);
+      if (cost < costs[i] && clear(points[best], points[i])) {
+        costs[i] = cost;
+        previous.set(i, best);
+      }
+    }
+  }
+  throw new Error('No navigable route through the coastal chart');
+}
 const nearIsland = (point: Point, island: Point) => Math.hypot(point.x - island.x, point.z - island.z) < 32;
 
 export const TRIMS = ['Auto', 'Close', 'Reach', 'Run'] as const;
@@ -40,13 +98,13 @@ export function resolveSeaPosition(state: GameState): GameState {
 }
 
 export function sailingStep(state: GameState, dt: number, turn: number, throttle: number,
-  time = 0, setting: Trim = 'Auto'): GameState {
+  time = 0, setting: Trim = 'Auto', fast = false): GameState {
   if (state.mode !== 'sea') return state;
   const start = resolveSeaPosition(state);
   const delta = Math.max(0, Math.min(dt, 1));
   const heading = Math.atan2(Math.sin(start.heading + turn * delta * 1.6), Math.cos(start.heading + turn * delta * 1.6));
   const plan = sailPlan(start.position, heading, time, setting);
-  const topSpeed = throttle < 0 ? 3.5 : (8 + start.sailUpgrade * 2) * plan.drive;
+  const topSpeed = throttle < 0 ? 3.5 : (8 + start.sailUpgrade * 2) * plan.drive * (fast ? 2 : 1);
   const target = Math.max(-1, Math.min(1, throttle)) * topSpeed;
   let speed = start.speed + (target - start.speed) * (1 - Math.exp(-delta * (target ? 2.4 : 5)));
   if (Math.abs(speed) < .02 && !target) speed = 0;
@@ -54,10 +112,9 @@ export function sailingStep(state: GameState, dt: number, turn: number, throttle
   const current = Math.min(1, Math.abs(speed) / 4);
   const east = current * .56 * Math.sin(time * .12 - start.position.z * .033);
   const north = current * .32 * Math.cos(time * .09 + start.position.x * .026);
-  const end = {
-    x: Math.max(-100, Math.min(100, start.position.x + (Math.sin(heading) * speed + east) * delta)),
-    z: Math.max(-260, Math.min(50, start.position.z - (Math.cos(heading) * speed + north) * delta)),
-  };
+  const x = start.position.x + (Math.sin(heading) * speed + east) * delta;
+  const z = start.position.z - (Math.cos(heading) * speed + north) * delta;
+  const end = { x: Math.max(SEA.west, Math.min(SEA.east, x)), z: Math.max(SEA.north, Math.min(SEA.south, z)) };
   for (const point of segmentPoints(start.position, end)) {
     const island = ISLANDS.find(item => nearIsland(point, item) && shoreDistance(item, point) <= HULL_CLEARANCE);
     if (island) {
@@ -66,6 +123,11 @@ export function sailingStep(state: GameState, dt: number, turn: number, throttle
       const walkingHeading = speed < 0 ? Math.atan2(-Math.sin(heading), -Math.cos(heading)) : heading;
       return { ...start, heading: walkingHeading, mode: 'land', island: island.id, position, boat, speed: 0, sailing: false, trim: 0 };
     }
+  }
+  if (x !== end.x || z !== end.z) {
+    const blocked = (x !== end.x && start.position.x === end.x) || (z !== end.z && start.position.z === end.z);
+    const position = blocked ? start.position : end;
+    return { ...start, heading, position, boat: position, speed: 0, sailing: false, trim: 0 };
   }
   return { ...start, heading, position: end, boat: end, speed,
     sailing: target > 0, trim: target > 0 ? plan.sheet : 0 };
