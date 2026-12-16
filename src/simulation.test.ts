@@ -1,10 +1,42 @@
 import { describe, expect, it } from 'vitest';
 import { bankHaul, boatTier, cacheAt, dig, ISLANDS, landmarkAt, newGame, replay, rescue, shoreSearch, upgradeSails, VAULT } from './simulation';
-import { resolveSeaPosition, sailPlan, sailingStep, walkStep } from './sailing';
+import { edgeWarning, plotCourse, resolveSeaPosition, sailPlan, sailingStep, walkStep } from './sailing';
 import { nearestShorePoint, shoreDistance, shorePoint, shoreRadius, terrainHeight } from './shoreline';
 import { waveHeight } from './waves';
 
 describe('expedition rules', () => {
+  it('guides a boat from harbor past the cove to either distant island', () => {
+    for (const destination of ISLANDS.slice(1)) {
+      let state = newGame();
+      for (let i = 0; i < 400 && state.mode === 'sea'; i++) {
+        const [aim] = plotCourse(state.position, destination);
+        const heading = Math.atan2(aim.x - state.position.x, state.position.z - aim.z);
+        state = sailingStep({ ...state, heading }, .1, 0, 1, i / 10, 'Auto', true);
+      }
+      expect(state.island).toBe(destination.id);
+    }
+  });
+  it('warns inward before the edge, brakes there and permits a return', () => {
+    expect(edgeWarning({ x: 0, z: 43 })).toBe('north');
+    expect(edgeWarning({ x: -96, z: -255 })).toBe('southeast');
+    const position = { x: 0, z: 49.9 };
+    const stopped = sailingStep({ ...newGame(), position, boat: position, speed: -3 }, .2, 0, -1);
+    expect(stopped.position.z).toBe(50);
+    expect(stopped.speed).toBe(0);
+    expect(sailingStep(stopped, .2, 0, -1).position).toEqual(stopped.position);
+    expect(sailingStep(stopped, .2, 0, 1).position.z).toBeLessThan(50);
+  });
+  it('corrects sideways drift at the clue distance before promising a dig', () => {
+    const island = ISLANDS[0];
+    const state = { ...newGame(), mode: 'land' as const, island: island.id, landmarkReached: true,
+      position: { x: 1, z: .62 } };
+    expect(shoreSearch(state, island)).toMatchObject({ paces: '5 paces east', correction: 'north', ready: false });
+    const corrected = walkStep(state, { x: 0, z: -1 });
+    expect(shoreSearch(corrected, island)).toMatchObject({ correction: null, ready: true });
+    expect(dig(corrected).success).toBe(true);
+    const vault = { ...state, found: ISLANDS.map(item => item.id), position: { x: -6, z: -7 } };
+    expect(shoreSearch(vault, island)).toMatchObject({ paces: '6 paces north', correction: 'east', ready: false });
+  });
   it('sweeps fast approaches onto every island from all sides and leaves at the actual exit', () => {
     for (const island of ISLANDS) for (let i = 0; i < 64; i++) {
       const angle = i * Math.PI / 32;

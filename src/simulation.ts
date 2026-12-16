@@ -28,6 +28,7 @@ export const ISLANDS: Island[] = [
 ];
 
 export const HOME: Point = { x: 0, z: 32 };
+export const SEA = { west: -100, east: 100, north: -260, south: 50 };
 export const VAULT: Point = { x: -4, z: -7 };
 export const VAULT_VALUE = 500;
 export const SAIL_COST = 100;
@@ -107,7 +108,12 @@ export function shoreSearch(state: GameState, island: Island) {
   const offset = Math.round(vault ? landmark.z - state.position.z : state.position.x - landmark.x);
   const direction = vault ? (offset < 0 ? 'south' : 'north') : (offset < 0 ? 'west' : 'east');
   const paces = `${Math.abs(offset)} ${Math.abs(offset) === 1 ? 'pace' : 'paces'} ${direction}`;
-  return { target, range, inArea, vault, paces };
+  const ready = inArea && range <= DIG_RADIUS;
+  const crossTrack = vault ? target.x - state.position.x : target.z - state.position.z;
+  const correction = state.landmarkReached && !ready && offset === (vault ? 6 : 5)
+    ? (vault ? (crossTrack > 0 ? 'east' : 'west') : (crossTrack > 0 ? 'south' : 'north'))
+    : null;
+  return { target, range, inArea, ready, correction, vault, paces };
 }
 
 export type Result = { state: GameState; message: string; success: boolean; treasure?: Point };
@@ -121,7 +127,7 @@ export function dig(state: GameState): Result {
   if (!search) return fail(state, 'No more caches are marked on this island.');
   if (!state.landmarkReached) return fail(state, `Find the ${island.landmark} first.`);
   if (!search.inArea) return fail(state, 'Follow the clue to the search area.');
-  if (search.range > DIG_RADIUS) return fail(state, 'Move closer.');
+  if (!search.ready) return fail(state, search.correction ? `Move ${search.correction}.` : 'Move closer.');
   const { target } = search;
   if (!state.found.includes(island.id)) {
     const found = [...state.found, island.id];

@@ -43,7 +43,7 @@ async function layout(page) {
   const viewport = page.viewportSize();
   assert.ok(map.x >= 0 && map.y >= 0 && map.x + map.width <= viewport.width && map.y + map.height <= viewport.height);
   const controls = new Map([['#minimap', map]]);
-  for (const selector of ['.mission', '.top-actions', '#stick', '#action', '#signal', '#shore-clue']) {
+  for (const selector of ['.mission', '.top-actions', '#stick', '#fast', '#action', '#signal', '#shore-clue']) {
     if (!await page.locator(selector).isVisible()) continue;
     const bounds = await page.locator(selector).boundingBox();
     assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= viewport.width &&

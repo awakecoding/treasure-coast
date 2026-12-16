@@ -1,4 +1,4 @@
-import { ISLANDS, type GameState } from './simulation';
+import { ISLANDS, SEA, type GameState } from './simulation';
 
 function validSave(value: unknown): value is GameState {
   if (!value || typeof value !== 'object') return false;
@@ -6,8 +6,8 @@ function validSave(value: unknown): value is GameState {
   const point = (p: unknown): boolean => {
     if (!p || typeof p !== 'object') return false;
     const q = p as Record<string, unknown>;
-    return typeof q.x === 'number' && Number.isFinite(q.x) && Math.abs(q.x) <= 100 &&
-      typeof q.z === 'number' && Number.isFinite(q.z) && q.z >= -260 && q.z <= 50;
+    return typeof q.x === 'number' && q.x >= SEA.west && q.x <= SEA.east &&
+      typeof q.z === 'number' && q.z >= SEA.north && q.z <= SEA.south;
   };
   const ids = ISLANDS.map(i => i.id as string);
   if (s.version !== 1 || !['sea', 'land'].includes(String(s.mode)) || !point(s.position) || !point(s.boat) ||

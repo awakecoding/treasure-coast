@@ -130,7 +130,7 @@ function makeIsland(seed: number, sand: THREE.Texture, normal: THREE.Texture, qu
       const z = Math.sin(angle) * radius;
       const y = terrainHeight(x, z, seed);
       positions.push(x, y, z);
-      uvs.push(x / 5, z / 5);
+      uvs.push(x / 3.4, z / 3.4);
       const shoreline = 18.5 + 1.6 * Math.sin(angle * 3 + seed) + .8 * Math.sin(angle * 7 - seed);
       const patches = Math.sin(x * 1.6 + Math.cos(z)) * Math.cos(z * .95 + seed) + Math.sin(z * .6);
       const path = Math.abs(x + 1.15 * Math.sin(z * .48 + seed) + patches * .4);
@@ -139,7 +139,8 @@ function makeIsland(seed: number, sand: THREE.Texture, normal: THREE.Texture, qu
         (.91 + .08 * Math.sin(x * .3 + z * .21)) * (.13 + .87 * clearing);
       const col = sandColor.clone().lerp(grass, t);
       col.lerp(darkGrass, t * Math.max(0, Math.sin(x * 0.4) * Math.cos(z * 0.3)) * 0.22);
-      col.lerp(wetSand, THREE.MathUtils.smoothstep(radius, shoreline - 2.2, shoreline - .4) * .45);
+      const wetness = 1 - THREE.MathUtils.smoothstep(y + patches * .045, .08, .65);
+      col.lerp(wetSand, wetness * .82);
       colors.push(col.r, col.g, col.b);
       if (r < rings && j < segments) {
         const a = r * (segments + 1) + j;
@@ -156,19 +157,36 @@ function makeIsland(seed: number, sand: THREE.Texture, normal: THREE.Texture, qu
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   const material = new THREE.MeshStandardMaterial({
-    map: sand, normalMap: normal, normalScale: new THREE.Vector2(.45, .45),
+    map: sand, normalMap: normal, normalScale: new THREE.Vector2(.28, .28),
     vertexColors: true, roughness: 1,
   });
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      float elevation = cameraPosition.y - (vec4(vViewPosition, 0.) * viewMatrix).y;
+      roughnessFactor = mix(.28, roughnessFactor, smoothstep(.08, .55, elevation));
+    `);
+  };
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
   return mesh;
 }
 
-function foliageMaterial(): THREE.MeshStandardMaterial {
+function foliageMaterial(wind?: THREE.IUniform<number>): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true, side: THREE.DoubleSide, roughness: .72,
   });
   material.onBeforeCompile = shader => {
+    if (wind) {
+      shader.uniforms.uWindTime = wind;
+      shader.vertexShader = `uniform float uWindTime; attribute float flexibility;\n` +
+        shader.vertexShader.replace('#include <begin_vertex>', `
+          #include <begin_vertex>
+          float gust = dot(position.xz, vec2(.82,.47)) - uWindTime*1.9;
+          transformed.xz += vec2(.085,.038) * flexibility *
+            (sin(gust) + .32*sin(gust*2.7 + position.y*3.));
+        `);
+    }
     shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
       #include <emissivemap_fragment>
       vec3 lightDir = mat3(viewMatrix)*normalize(vec3(-100.,40.,-150.));
@@ -176,6 +194,7 @@ function foliageMaterial(): THREE.MeshStandardMaterial {
       totalEmissiveRadiance += diffuseColor.rgb * vec3(.86,.65,.21) * transmission;
     `);
   };
+  material.customProgramCacheKey = () => wind ? 'coastal-growth' : 'palm-fronds';
   return material;
 }
 
@@ -202,12 +221,12 @@ function makeFrond(material: THREE.Material, length: number, seed: number, age: 
     addTriangle(a, [a[0] + rib,a[1],a[2]], back, 1.7);
     addTriangle([a[0] + rib,a[1],a[2]], [back[0] + rib,back[1],back[2]], back, 1.7);
     if (i < 3) continue;
-    const width = Math.pow(Math.sin(PI * t), .68) * length * .2;
+    const width = Math.pow(Math.sin(PI * t), .68) * length * .245;
     for (const side of [-1, 1]) {
       const span = side * width * (.8 + rand() * .35);
       const tip = [a[0] + span, a[1] - width * (.33 + rand() * .62), a[2] + .2 + t * .35];
       const mid = [a[0] + span * .53, a[1] - .07 + rand() * .13, a[2] + .12];
-      const fold = [mid[0], mid[1] + .035, mid[2] + length * .024];
+      const fold = [mid[0], mid[1] + .035, mid[2] + length * .036];
       const shade = .68 + rand() * .45;
       addTriangle(a, mid, back, shade);
       addTriangle(mid, fold, back, shade * .82);
@@ -320,9 +339,11 @@ function onVaultTrail(seed: number, x: number, z: number): boolean {
   return seed === 1 && Math.abs(x) < 2 && z > -8 && z < 0;
 }
 
-function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: number, landmarkZ: number): THREE.Mesh {
+function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: number, landmarkZ: number,
+  wind: THREE.IUniform<number>): THREE.Mesh {
   const rand = random(seed * 781);
   const vertices: number[] = [], colors: number[] = [];
+  const flexibility: number[] = [];
   const stem = (x: number, y: number, z: number, tx: number, ty: number, tz: number, radius: number) => {
     for (let i = 0; i < 5; i++) {
       const a = i * TAU / 5, b = (i + 1) * TAU / 5;
@@ -330,7 +351,10 @@ function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: numbe
       const bx = Math.cos(b) * radius, bz = Math.sin(b) * radius;
       vertices.push(x+ax,y,z+az, x+bx,y,z+bz, tx+ax*.4,ty,tz+az*.4,
         tx+ax*.4,ty,tz+az*.4, x+bx,y,z+bz, tx+bx*.4,ty,tz+bz*.4);
-      for (let k = 0; k < 6; k++) colors.push(.13, .091, .045);
+      for (let k = 0; k < 6; k++) {
+        colors.push(.13, .091, .045);
+        flexibility.push(0);
+      }
     }
   };
   const leaf = (cx: number, cy: number, cz: number, angle: number, length: number, width: number,
@@ -341,8 +365,9 @@ function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: numbe
       const across = width * side * Math.sin(t * PI);
       const y = cy + lift * t * (2.75 - 2.25 * t) - Math.abs(across) * .38;
       vertices.push(cx + dx * length * t + sx * across, y, cz + dz * length * t + sz * across);
+      flexibility.push(t * t * length);
       const light = shade * (.42 + t * .58) * (side === 0 ? 1.18 : .8);
-      colors.push((.035 + .16 * olive) * light, (.115 + .176 * olive) * light, .035 * light);
+      colors.push((.018 + .14 * olive) * light, (.105 + .19 * olive) * light, (.055 - .035 * olive) * light);
     };
     const segments = quality === 'high' ? 6 : 4;
     for (const side of [-1, 1]) {
@@ -407,6 +432,7 @@ function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: numbe
       const y = terrainHeight(px, pz, seed) - .045;
       const h = height * (.5 + rand() * .65);
       vertices.push(px-dz*.024,y,pz+dx*.024, px+dz*.024,y,pz-dx*.024, px+h*dx*.65,y+h,pz+h*dz*.65);
+      flexibility.push(0, 0, h * 1.5);
       colors.push(.045,.064,.012, .067,.088,.015, .16+.34*straw,.29+.17*straw,.046+.065*straw);
     }
   }
@@ -414,7 +440,8 @@ function makeUndergrowth(seed: number, quality: 'high' | 'low', landmarkX: numbe
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  const growth = new THREE.Mesh(geometry, foliageMaterial());
+  geometry.setAttribute('flexibility', new THREE.Float32BufferAttribute(flexibility, 1));
+  const growth = new THREE.Mesh(geometry, foliageMaterial(wind));
   growth.castShadow = growth.receiveShadow = true;
   return growth;
 }
@@ -1027,13 +1054,10 @@ export class TreasureWorld {
         float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
         float noise(vec2 p){vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);}
         vec2 rotate2(vec2 p, float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
-        float landHeight(vec2 p,float seed){
-          float angle=atan(p.y,p.x), radius=length(p);
+        float shoreEdge(float angle,float seed){
           float ca=(angle-1.5707963)/.42, a=(angle-.72)/.28, b=(angle-2.38)/.28;
-          float edge=18.5+1.6*sin(angle*3.+seed)+.8*sin(angle*7.-seed)-.8*exp(-ca*ca)+1.2*(exp(-a*a)+exp(-b*b));
-          float t=clamp((edge-radius)/8.,0.,1.);
-          float hill=exp(-((p.x+3.)*(p.x+3.)/95.+(p.y+8.)*(p.y+8.)/65.))*2.1;
-          return -.22+2.25*t+.24*t*sin(p.x*.34+seed)*cos(p.y*.27)+hill*t-1.5*max(0.,1.-t/.1);
+          // The beach meets sea level at roughly t=.1 on the terrain ramp.
+          return 17.7+1.6*sin(angle*3.+seed)+.8*sin(angle*7.-seed)-.8*exp(-ca*ca)+1.2*(exp(-a*a)+exp(-b*b));
         }
         void main(){
           vec2 p=vWorld.xz; float dist=10000.; vec2 nearest=vec2(0.); float seed=1.;
@@ -1042,7 +1066,9 @@ export class TreasureWorld {
             float d=length(p-uCenters[i]);
             if(d<dist){dist=d; nearest=uCenters[i]; seed=float(i)*3.+1.;}
           }
-          float shallow=1.-smoothstep(17.,40.,dist);
+          vec2 local=p-nearest;
+          float offshore=dist<42. ? dist-shoreEdge(atan(local.y,local.x),seed) : 24.;
+          float shallow=1.-smoothstep(1.,21.,offshore);
           float distanceToEye=length(cameraPosition-vWorld);
           float detail=1.-smoothstep(25.,260.,distanceToEye);
           vec2 flow=vec2(uTime*.016,uTime*.009);
@@ -1051,23 +1077,24 @@ export class TreasureWorld {
           vec2 c=texture2D(uWaterNormal,rotate2(p*.22,.92)+vec2(.63,.24)+flow*1.3).rg*2.-1.;
           vec2 micro=vec2(0.);
           if(uDetail>.5) micro=texture2D(uWaterNormal,rotate2(p*.55,-.24)+flow*1.9).rg*2.-1.;
-          vec2 slopes=(a*.36+b*.33+c*.28*detail+micro*.2*detail)*mix(.78,1.,detail);
+          vec2 slopes=(a*.31+b*.24+c*.16*detail+micro*.11*detail)*mix(.48,1.,detail);
           vec3 n=normalize(vNormalW+vec3(slopes.x,0.,slopes.y));
           vec3 viewDir=normalize(cameraPosition-vWorld);
           float fres=.021+.979*pow(1.-clamp(dot(viewDir,n),0.,1.),5.);
-          vec3 col=mix(vec3(.004,.065,.105),vec3(.008,.29,.25),shallow);
-          if(dist<40.){
-            float depth=max(.12,.42-landHeight(p-nearest,seed)+.42*max(dist-20.,0.)+vWorld.y);
+          vec3 col=mix(vec3(.003,.055,.099),vec3(.012,.34,.29),shallow);
+          if(offshore<21.){
+            float depth=max(.08,.26+offshore*(.32+.12*a.y)+vWorld.y);
             vec3 ray=refract(-viewDir,n,.75);
-            vec2 floorPos=p+ray.xz*depth/max(.3,-ray.y);
-            vec3 sand=texture2D(uSand,floorPos*.19).rgb;
-            float caustic=1.-smoothstep(0.,.075,abs(a.x+b.y+c.x));
-            vec3 transmission=exp(-depth*vec3(1.05,.43,.36));
-            col=mix(col,sand*vec3(.85,.86,.65)*(.77+.29*caustic),transmission*shallow);
+            float path=depth/max(.3,-ray.y);
+            vec2 floorPos=p+ray.xz*path;
+            vec3 sand=texture2D(uSand,floorPos/3.4).rgb;
+            float caustic=1.-smoothstep(.003,.036,abs(a.x+b.y+c.x));
+            vec3 transmission=exp(-path*vec3(1.15,.48,.39));
+            col=mix(col,sand*vec3(.89,.94,.74)*(.7+.48*caustic),transmission*shallow);
           }
           vec3 reflected=reflect(-viewDir,n);
           reflected.y=abs(reflected.y);
-          vec3 reflection=min(skyLight(reflected),vec3(2.));
+          vec3 reflection=mix(min(skyLight(reflected),vec3(1.6)),vec3(.39,.58,.71),.28);
           if(uReflectionReady>.5 && vReflection.w>0.) {
             vec2 uv=vReflection.xy/vReflection.w+(slopes+.35*vNormalW.xz)*.085;
             float edge=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
@@ -1075,7 +1102,7 @@ export class TreasureWorld {
             vec3 mirrored=texture2D(uReflection,clamp(uv,vec2(.002),vec2(.998))).rgb;
             reflection=mix(reflection,min(mirrored,vec3(2.)),inside*.88*detail);
           }
-          col=mix(col,reflection,.045+.7*fres);
+          col=mix(col,reflection,.025+.73*fres);
           float facing=max(dot(reflect(-sunDir,n),viewDir),0.);
           float glint=pow(facing,mix(160.,720.,detail));
           float softGlint=pow(facing,47.)*.075;
@@ -1094,17 +1121,15 @@ export class TreasureWorld {
           col*=.53+.47*smoothstep(.76,1.48,hull);
           float spray=(1.-smoothstep(.02,.24,abs(hull-1.)))*smoothstep(-3.,2.,bow);
           col=mix(col,vec3(.68,.83,.79),spray*uSpeed*smoothstep(.29,.69,froth));
-          if(dist<24.){
-            vec2 local=p-nearest; float angle=atan(local.y,local.x);
-            float lo=0.,hi=24.;
-            for(int i=0;i<10;i++){float mid=(lo+hi)*.5; if(landHeight(vec2(cos(angle),sin(angle))*mid,seed)>0.) lo=mid; else hi=mid;}
-            float shore=(lo+hi)*.5;
-            float foamWidth=.45+noise(p*.7+flow*3.)*.45;
-            float runup=sin(uTime*1.1-angle*2.)*.28+(vWorld.y-.05)*.75;
-            float surf=1.-smoothstep(.08,foamWidth,abs(dist-shore-runup));
-            float broken=smoothstep(.32,.68,noise(rotate2(p*.55,.6)+flow*5.)*.6+noise(p*1.2-flow*4.)*.4);
-            float wash=(1.-smoothstep(.2,2.5,dist-shore))*smoothstep(-.4,.15,dist-shore);
-            col=mix(col,vec3(.78,.89,.83),surf*(.16+broken*.55)+wash*broken*froth*.32);
+          if(offshore<6.){
+            float breakup=noise(p*.68+flow*3.)+.25*froth;
+            float phase=offshore*1.85+uTime*1.65+breakup*1.8;
+            float roller=smoothstep(.64,1.,sin(phase))*(1.-smoothstep(1.,6.,offshore));
+            float swash=offshore+.85*vWorld.y+.32*sin(phase)-.4*breakup;
+            float lace=1.-smoothstep(.06,.62,abs(swash));
+            float bubbles=smoothstep(.37,.77,froth*.65+breakup*.35);
+            col+=vec3(.01,.09,.07)*roller;
+            col=mix(col,vec3(.83,.94,.88),clamp(lace*(.3+.65*bubbles)+roller*bubbles*.76,0.,1.));
           }
           float fog=1.-exp(-.0000021*dot(cameraPosition-vWorld,cameraPosition-vWorld));
           col=mix(col,vec3(.69,.77,.73),clamp(fog,0.,.8));
@@ -1196,11 +1221,12 @@ export class TreasureWorld {
         this.scene.add(lowGround);
         detailPairs.push({ high: ground, low: lowGround });
       }
-      const undergrowth = makeUndergrowth(seed, quality, island.landmarkX - island.x, island.landmarkZ - island.z);
+      const wind = this.waterMaterial.uniforms.uTime;
+      const undergrowth = makeUndergrowth(seed, quality, island.landmarkX - island.x, island.landmarkZ - island.z, wind);
       undergrowth.position.set(island.x, 0, island.z);
       this.scene.add(undergrowth);
       if (quality === 'high') {
-        const lowGrowth = makeUndergrowth(seed, 'low', island.landmarkX - island.x, island.landmarkZ - island.z);
+        const lowGrowth = makeUndergrowth(seed, 'low', island.landmarkX - island.x, island.landmarkZ - island.z, wind);
         lowGrowth.position.copy(undergrowth.position);
         lowGrowth.visible = false;
         this.scene.add(lowGrowth);

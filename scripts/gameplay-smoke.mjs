@@ -63,7 +63,8 @@ async function lookAt(target) {
     const difference = delta(desired, n.heading);
     if (Math.abs(difference) < .025) return;
     await down(3, 170, 410);
-    await move(3, 170 + Math.max(-120, Math.min(120, difference / .004)), 410);
+    const radiansPerPixel = 3.6 / page.viewportSize().width;
+    await move(3, 170 + Math.max(-120, Math.min(120, difference / radiansPerPixel)), 410);
     await up(3);
     await page.waitForFunction(heading =>
       JSON.parse(document.querySelector('.world').dataset.navigation).heading !== heading, n.heading);

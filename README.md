@@ -38,17 +38,21 @@ Open `http://127.0.0.1:4319/`. If that port is in use, choose another port.
 HTTP is required; do not open the file directly.
 No account or network service is needed after loading.
 
-- **Touch:** hold the thumb stick forward or back to move, and left or right
-  to turn. Release it to stop. Drag the scene to look around ashore.
+- **Touch:** tap Sail or Walk to move hands-free and Stop to brake. Tap
+  2× speed to switch between normal and fast travel. Swipe the scene to steer
+  at sea or look around ashore. For fine adjustments or reverse, drag the
+  movement button instead and release to stop. Tap travel stops at landmarks;
+  landing or boarding resets both movement and speed.
 - **Keyboard:** hold W/S or the up/down arrows to move, A/D or left/right
-  arrows to turn, and release to stop. Escape opens Pause. The visible arrows
+  arrows to turn, and release to stop. Hold Shift for fine turns and slower
+  movement. Press E to dig, bank or open Harbor when available. Escape opens Pause. The visible arrows
   also work with a mouse or pointer.
 - **Treasure hunt:** follow Warmer/Colder to the landmark first. At Twin Palm
   Cove, walk between the red-banded palms. When the clue changes, use your
   compass heading and pace count to follow it. Paces measure how far east
   or north you are from the landmark, not how far you have walked.
-  A gold Dig button means you are in the search area, not necessarily on
-  the chest. Look for gold flecks in the sand and dig beside them.
+  If the count is right but you're off to one side, follow the signal's
+  compass correction. Gold Dig and a full signal mean the chest is in reach.
   Leaving the island resets the trail, not your collected treasure.
 - Sailing into any shore lands automatically. Walk into the water to return
   to the boat. Use Bank or Harbor near the home harbor.
@@ -63,7 +67,10 @@ No account or network service is needed after loading.
 - The north-up minimap stays visible while sailing and walking. Its shoreline
   shapes match the islands; H marks harbor and B your moored boat. Edge markers
   give bearings (T/S/L for the islands) without revealing buried caches. Select
-  the minimap to open Chart.
+  the minimap to open Chart. Both maps show the same north-up course. Follow
+  the dashed line via the ringed buoys to the red X. An unscheduled landing
+  keeps your plotted destination. Near a chart edge, steer in the indicated
+  compass direction to return to open water.
 - Clicking outside a desktop browser releases steering and camera drag without
   pausing the visible world. Hidden tabs save and suspend without advancing time;
   desktop play returns without a pause dialog. Mobile backgrounding retains its
